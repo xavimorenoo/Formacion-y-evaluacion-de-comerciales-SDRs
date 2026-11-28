@@ -1,0 +1,106 @@
+.hiring-standalone {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 32px 24px 100px;
+}
+.hiring-manager,
+.hiring-standalone {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.hiring-manager .dashboard-heading {
+  display: block;
+  max-width: 740px;
+  margin-bottom: 28px;
+}
+.hiring-manager .dashboard-heading h1 {
+  margin: 10px 0 14px;
+}
+.hiring-manager .dashboard-card,
+.hiring-standalone .dashboard-card {
+  min-width: 0;
+  margin-bottom: 24px;
+  padding: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.hiring-manager .dashboard-card h2,
+.hiring-standalone .dashboard-card h2 {
+  margin: 0 0 20px;
+}
+.hiring-manager .form-stack input,
+.hiring-manager .form-stack select,
+.hiring-standalone .form-stack input,
+.hiring-standalone .form-stack textarea {
+  min-width: 0;
+  max-width: 100%;
+}
+.hiring-bar,
+.hiring-pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin: 24px 0;
+}
+.hiring-assessment {
+  margin: 24px 0;
+}
+.hiring-slot {
+  padding: 20px 0;
+  border-top: 1px solid var(--border);
+}
+.hiring-slot details {
+  margin: 12px 0;
+}
+.hiring-manager .form-stack,
+.hiring-standalone .form-stack {
+  max-width: 650px;
+}
+.hiring-version {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+}
+.hiring-version input {
+  width: 20px;
+  min-width: 20px;
+}
+.hiring-link {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.hiring-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 16px 0;
+}
+.hiring-comparison {
+  overflow-x: auto;
+}
+.hiring-comparison table {
+  width: 100%;
+  min-width: 380px;
+  border-collapse: collapse;
+}
+.hiring-comparison th,
+.hiring-comparison td {
+  text-align: left;
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+}
+@media (max-width: 600px) {
+  .hiring-standalone {
+    padding: 20px 16px 80px;
+  }
+  .hiring-actions {
+    flex-direction: column;
+  }
+  .hiring-manager .dashboard-card,
+  .hiring-standalone .dashboard-card {
+    padding: 20px;
+  }
+}

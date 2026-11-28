@@ -1,0 +1,158 @@
+.team-cohort {
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.team-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.team-cohort-section {
+  border-top: 1px solid var(--border);
+  margin-top: 24px;
+  padding-top: 22px;
+}
+.team-cohort-section h3 {
+  margin-bottom: 8px;
+}
+.team-spin-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 24px;
+  margin: 24px 0;
+}
+.team-roster,
+.team-assignment-list,
+.team-comparison-list {
+  list-style: none;
+  padding: 0;
+  margin: 20px 0;
+}
+.team-roster li {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) 2fr auto;
+  align-items: center;
+  gap: 24px;
+  padding: 22px 0;
+  border-top: 1px solid var(--border);
+}
+.team-roster p,
+.team-assignment-list p {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin: 6px 0;
+}
+.team-roster dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin: 0;
+}
+.team-roster dt {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.team-roster dd {
+  font-size: 24px;
+  font-weight: 700;
+  margin: 8px 0 0;
+}
+.team-assignment-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 16px;
+  margin: 24px 0;
+}
+.team-assignment-form label {
+  flex: 1;
+  min-width: 150px;
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.team-assignment-form select,
+.team-assignment-form input {
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  min-height: 44px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.team-assignment-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 20px 0;
+  border-top: 1px solid var(--border);
+}
+.team-assignment-list li > div {
+  min-width: 0;
+}
+.team-cancel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+.team-comparison-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 12px 0;
+  font-size: 14px;
+}
+.team-weakness blockquote {
+  margin: 18px 0;
+  padding-left: 16px;
+  border-left: 3px solid var(--border-strong);
+  font-size: 14px;
+}
+#team-assignments-title {
+  scroll-margin-top: 110px;
+}
+@media (max-width: 1000px) {
+  .team-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .team-roster li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .team-spin-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 760px) {
+  .team-filters label:last-of-type {
+    grid-column: 1 / -1;
+  }
+  .team-assignment-form label,
+  .team-assignment-form button {
+    flex-basis: 100%;
+  }
+  .team-spin-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .team-assignment-list li,
+  .team-comparison-list li {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .team-roster dl {
+    gap: 10px;
+  }
+  .team-assignment-list li > div {
+    flex-basis: 100%;
+  }
+  .team-cancel-actions {
+    gap: 10px;
+  }
+}

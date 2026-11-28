@@ -1,0 +1,14 @@
+.git
+.env*
+.cache
+.tools
+node_modules
+frontend
+docs
+backend/.venv
+backend/**/__pycache__
+backend/.pytest_cache
+backend/.mypy_cache
+backend/.ruff_cache
+infra/.env.local
+infra/supabase

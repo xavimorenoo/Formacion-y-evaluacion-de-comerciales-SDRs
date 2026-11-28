@@ -1,0 +1,565 @@
+"""Use cases that run the pure engine through explicit provider and persistence ports."""
+
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from typing import Literal
+from uuid import UUID, uuid4
+
+from app.coaching.domain.models import CoachIntervention, CoachMode
+from app.organizations.application.organizations import OrganizationAccess
+from app.organizations.application.ports import OrganizationRepository
+from app.organizations.domain.models import OrganizationContext
+from app.organizations.domain.roles import Permission
+from app.scenarios.application.ports import ScenarioRepository
+from app.scenarios.domain.models import DifficultySettings, PublicBrief, ScenarioVersion
+from app.shared.errors import AccessDenied, Conflict, DependencyUnavailable, ResourceNotFound
+from app.simulations.application.analysis_context import analysis_context
+from app.simulations.application.ports import (
+    AssessmentAccess,
+    CoachPolicyPort,
+    ConversationAnalyzer,
+    ProspectAgent,
+    SimulationRepository,
+)
+from app.simulations.domain.engine import SimulationEngine
+from app.simulations.domain.lineage import effective_replay
+from app.simulations.domain.models import (
+    AnalysisContext,
+    ConversationMessage,
+    PendingTurn,
+    ProspectPlan,
+    Simulation,
+    SimulationReplay,
+    SimulationStart,
+    SimulationStatus,
+    StoredCommand,
+    TurnLease,
+    TurnObservation,
+    TurnReceipt,
+    active_elapsed,
+    command_hash,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SimulationExperience:
+    replay: SimulationReplay
+    scenario_title: str
+    scenario_description: str
+    public_brief: PublicBrief
+    difficulty: DifficultySettings
+    provider_mode: Literal["fake", "compatible"] = "fake"
+    intervention: CoachIntervention | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedTurn:
+    pending: PendingTurn
+    version: ScenarioVersion
+    lease: TurnLease
+    base: Simulation
+    analysis_context: AnalysisContext
+
+
+class TurnInProgress(Conflict):
+    pass
+
+
+class SimulationRunner:
+    def __init__(
+        self,
+        simulations: SimulationRepository,
+        scenarios: ScenarioRepository,
+        organizations: OrganizationRepository,
+        analyzer: ConversationAnalyzer,
+        prospect: ProspectAgent,
+        engine: SimulationEngine | None = None,
+        provider_mode: Literal["fake", "compatible"] = "fake",
+        coach_policy: CoachPolicyPort | None = None,
+        assessment_access: AssessmentAccess | None = None,
+    ) -> None:
+        self._simulations = simulations
+        self._scenarios = scenarios
+        self._organizations = organizations
+        self._analyzer = analyzer
+        self._prospect = prospect
+        self._engine = engine or SimulationEngine()
+        self._access = OrganizationAccess(organizations)
+        self._provider_mode = provider_mode
+        self._coach_policy = coach_policy
+        self._assessment_access = assessment_access
+
+    async def _authorize_simulation(
+        self,
+        actor: UUID,
+        organization: UUID,
+        permission: Permission,
+        simulation: UUID,
+        now: datetime,
+    ) -> OrganizationContext:
+        try:
+            return await self._access.authorize(actor, organization, permission)
+        except AccessDenied:
+            if self._assessment_access is None:
+                raise
+            return await self._assessment_access.authorize_simulation(
+                actor, organization, simulation, now
+            )
+
+    async def start(
+        self,
+        actor: UUID,
+        organization_id: UUID,
+        scenario_version_id: UUID,
+        pain_hypothesis: str,
+        seed: int,
+        now: datetime,
+        coach_mode: CoachMode = CoachMode.OFF,
+    ) -> SimulationStart:
+        if coach_mode is CoachMode.ON and self._coach_policy is None:
+            raise DependencyUnavailable("La política del coach no está configurada.")
+        context = await self._access.authorize(
+            actor, organization_id, Permission.SIMULATION_PRACTICE
+        )
+        await self._scenarios.set_context(context)
+        await self._simulations.set_context(context)
+        membership = await self._organizations.own_membership(actor, organization_id)
+        if membership is None or not membership.active:
+            raise ResourceNotFound("La membresía no está disponible.")
+        version = await self._scenarios.get_version(organization_id, scenario_version_id)
+        if version is None:
+            raise ResourceNotFound("La versión del escenario no está disponible.")
+        scenario = await self._scenarios.get_scenario(organization_id, version.scenario_id)
+        if scenario is None or scenario.archived_at is not None:
+            raise Conflict("El escenario debe estar activo para iniciar una práctica.")
+        start = self._engine.start(version, membership.id, pain_hypothesis, seed, now, coach_mode)
+        await self._simulations.add_start(start)
+        await self._organizations.audit(
+            organization_id, actor, "simulation.started", start.simulation.id
+        )
+        return start
+
+    async def take_turn(
+        self,
+        actor: UUID,
+        organization_id: UUID,
+        simulation_id: UUID,
+        client_command_id: UUID,
+        expected_revision: int,
+        text: str,
+        now: datetime,
+    ) -> TurnReceipt:
+        prepared = await self.prepare_turn(
+            actor, organization_id, simulation_id, client_command_id, expected_revision, text, now
+        )
+        if isinstance(prepared, TurnReceipt):
+            return prepared
+        observation = await self._analyzer.analyze(text, prepared.analysis_context)
+        prepared = apply_observation(prepared, observation, self._engine)
+        plan = await self._prospect.respond(prepared.pending.prospect_context)
+        return await self.accept_turn(actor, prepared, plan, now)
+
+    async def prepare_turn(
+        self,
+        actor: UUID,
+        organization_id: UUID,
+        simulation_id: UUID,
+        client_command_id: UUID,
+        expected_revision: int,
+        text: str,
+        now: datetime,
+        lease_seconds: float = 20,
+    ) -> PreparedTurn | TurnReceipt:
+        context = await self._authorize_simulation(
+            actor, organization_id, Permission.SIMULATION_PRACTICE, simulation_id, now
+        )
+        await self._scenarios.set_context(context)
+        await self._simulations.set_context(context)
+        digest = command_hash(expected_revision, text)
+        existing = await self._simulations.get_command(
+            organization_id, simulation_id, client_command_id
+        )
+        if existing is not None:
+            return _idempotent_result(existing, digest)
+        simulation = await self._simulations.get(organization_id, simulation_id, for_update=True)
+        if simulation is None:
+            raise ResourceNotFound("La simulación no está disponible.")
+        existing = await self._simulations.get_command(
+            organization_id, simulation_id, client_command_id
+        )
+        if existing is not None:
+            return _idempotent_result(existing, digest)
+        lease = await self._simulations.get_lease(organization_id, simulation_id)
+        if lease is not None:
+            if lease.command_id == client_command_id and lease.input_hash != digest:
+                raise Conflict("El identificador del comando ya se utilizó con otro contenido.")
+            if lease.expires_at > now:
+                raise TurnInProgress("Hay un turno en proceso. Espera y recupera la llamada.")
+            await self._simulations.release_turn(lease, now)
+            recovered = await self._simulations.get(organization_id, simulation_id)
+            if recovered is None:
+                raise ResourceNotFound("La simulación no está disponible.")
+            simulation = recovered
+        version = await self._scenarios.get_version(organization_id, simulation.scenario_version_id)
+        if version is None:
+            raise ResourceNotFound("La versión sellada no está disponible.")
+        elapsed = int(active_elapsed(simulation, now))
+        observation = TurnObservation(
+            elapsed_seconds=max(0, elapsed - simulation.state.active_seconds)
+        )
+        pending = self._engine.prepare_turn(
+            simulation,
+            version,
+            client_command_id,
+            expected_revision,
+            text,
+            observation,
+            now,
+        )
+        replay = await self._simulations.replay(organization_id, simulation_id)
+        history = effective_replay(replay).turns[-12:] if replay is not None else ()
+        pending = replace(
+            pending,
+            prospect_context=replace(
+                pending.prospect_context,
+                conversation=(
+                    *(ConversationMessage(turn.speaker, turn.text[:2000]) for turn in history),
+                    ConversationMessage(pending.sdr_turn.speaker, text),
+                ),
+            ),
+        )
+        reservation = TurnLease(
+            uuid4(),
+            organization_id,
+            simulation_id,
+            client_command_id,
+            digest,
+            expected_revision,
+            now,
+            now + timedelta(seconds=lease_seconds),
+        )
+        await self._simulations.reserve_turn(reservation)
+        history_context = pending.prospect_context.conversation[:-1]
+        return PreparedTurn(
+            pending,
+            version,
+            reservation,
+            simulation,
+            analysis_context(
+                version, simulation, history_context, pending.prospect_context.reference
+            ),
+        )
+
+    async def accept_turn(
+        self, actor: UUID, prepared: PreparedTurn, plan: ProspectPlan, now: datetime
+    ) -> TurnReceipt:
+        lease = prepared.lease
+        context = await self._authorize_simulation(
+            actor, lease.organization_id, Permission.SIMULATION_PRACTICE, lease.simulation_id, now
+        )
+        await self._simulations.set_context(context)
+        current = await self._simulations.get(
+            lease.organization_id, lease.simulation_id, for_update=True
+        )
+        if current is None:
+            raise ResourceNotFound("La simulación no está disponible.")
+        existing = await self._simulations.get_command(
+            lease.organization_id, lease.simulation_id, lease.command_id
+        )
+        if existing is not None:
+            return _idempotent_result(existing, lease.input_hash)
+        active = await self._simulations.get_lease(lease.organization_id, lease.simulation_id)
+        if active is None or active.id != lease.id or now >= active.expires_at:
+            raise Conflict("La reserva del turno ha caducado. Recupera la llamada.")
+        if (
+            current.revision != lease.expected_revision
+            or current.status is not SimulationStatus.RUNNING
+        ):
+            raise Conflict("La simulación ha avanzado en otra sesión.")
+        await self._simulations.release_turn(lease, now)
+        refreshed = await self._simulations.get(lease.organization_id, lease.simulation_id)
+        if refreshed is None:
+            raise ResourceNotFound("La simulación no está disponible.")
+        pending = replace(
+            prepared.pending,
+            simulation=replace(
+                prepared.pending.simulation,
+                excluded_seconds=refreshed.excluded_seconds,
+                clock_paused_at=None,
+                clock_pause_until=None,
+            ),
+        )
+        step = self._engine.complete_turn(pending, prepared.version, plan, now)
+        if step.simulation.coach_mode is CoachMode.ON:
+            if self._coach_policy is None:
+                raise DependencyUnavailable("La política del coach no está configurada.")
+            step = self._coach_policy(
+                step, pending.observation, prepared.base, now, prepared.version
+            )
+        receipt = TurnReceipt(
+            step.simulation.id,
+            lease.command_id,
+            step.simulation.revision,
+            step.simulation.status,
+            step.turns[-1].text,
+            plan.act,
+            step.simulation.outcome,
+            step.simulation.loss_reason,
+        )
+        await self._simulations.save_step(
+            step,
+            lease.command_id,
+            lease.input_hash,
+            lease.expected_revision,
+            pending.sdr_turn.text,
+            receipt,
+            now,
+        )
+        if step.simulation.outcome is not None:
+            await self._organizations.audit(
+                lease.organization_id, actor, "simulation.ended", lease.simulation_id
+            )
+        return receipt
+
+    async def abandon_turn(self, actor: UUID, lease: TurnLease, now: datetime) -> None:
+        context = await self._authorize_simulation(
+            actor, lease.organization_id, Permission.SIMULATION_PRACTICE, lease.simulation_id, now
+        )
+        await self._simulations.set_context(context)
+        await self._simulations.get(lease.organization_id, lease.simulation_id, for_update=True)
+        await self._simulations.release_turn(lease, now)
+
+    async def end(
+        self,
+        actor: UUID,
+        organization_id: UUID,
+        simulation_id: UUID,
+        expected_revision: int,
+        now: datetime,
+    ) -> SimulationReplay:
+        context = await self._authorize_simulation(
+            actor, organization_id, Permission.SIMULATION_PRACTICE, simulation_id, now
+        )
+        await self._scenarios.set_context(context)
+        await self._simulations.set_context(context)
+        simulation = await self._simulations.get(organization_id, simulation_id, for_update=True)
+        if simulation is None:
+            raise ResourceNotFound("La simulación no está disponible.")
+        if simulation.status is SimulationStatus.ENDED:
+            replay = await self._simulations.replay(organization_id, simulation_id)
+            if replay is None:
+                raise ResourceNotFound("La simulación no está disponible.")
+            return replay
+        lease = await self._simulations.get_lease(organization_id, simulation_id)
+        if lease is not None:
+            await self._simulations.release_turn(lease, now)
+            current = await self._simulations.get(organization_id, simulation_id)
+            if current is None:
+                raise ResourceNotFound("La simulación no está disponible.")
+            simulation = current
+        version = await self._scenarios.get_version(organization_id, simulation.scenario_version_id)
+        if version is None:
+            raise ResourceNotFound("La versión sellada no está disponible.")
+        expiration = self._engine.expire_call(simulation, version, now)
+        if expiration is not None:
+            await self._simulations.save_end(expiration, simulation.revision)
+            await self._organizations.audit(
+                organization_id, actor, "simulation.ended", simulation_id
+            )
+            replay = await self._simulations.replay(organization_id, simulation_id)
+            if replay is None:
+                raise ResourceNotFound("La simulación no está disponible.")
+            return replay
+        if simulation.revision != expected_revision:
+            raise Conflict("La simulación ha avanzado. Recarga antes de finalizarla.")
+        ending = self._engine.end_call(simulation, now)
+        await self._simulations.save_end(ending, expected_revision)
+        await self._organizations.audit(organization_id, actor, "simulation.ended", simulation_id)
+        replay = await self._simulations.replay(organization_id, simulation_id)
+        if replay is None:
+            raise ResourceNotFound("La simulación no está disponible.")
+        return replay
+
+    async def expire_due(
+        self,
+        actor: UUID,
+        organization_id: UUID,
+        simulation_id: UUID,
+        now: datetime,
+    ) -> SimulationReplay:
+        context = await self._authorize_simulation(
+            actor, organization_id, Permission.SIMULATION_PRACTICE, simulation_id, now
+        )
+        await self._scenarios.set_context(context)
+        await self._simulations.set_context(context)
+        simulation = await self._simulations.get(organization_id, simulation_id, for_update=True)
+        if simulation is None:
+            raise ResourceNotFound("La simulación no está disponible.")
+        if simulation.status is not SimulationStatus.ENDED:
+            lease = await self._simulations.get_lease(organization_id, simulation_id)
+            if lease is not None and lease.expires_at <= now:
+                await self._simulations.release_turn(lease, now)
+                recovered = await self._simulations.get(organization_id, simulation_id)
+                if recovered is None:
+                    raise ResourceNotFound("La simulación no está disponible.")
+                simulation = recovered
+            version = await self._scenarios.get_version(
+                organization_id, simulation.scenario_version_id
+            )
+            if version is None:
+                raise ResourceNotFound("La versión sellada no está disponible.")
+            expiration = self._engine.expire_call(simulation, version, now)
+            if expiration is not None:
+                await self._simulations.save_end(expiration, simulation.revision)
+                await self._organizations.audit(
+                    organization_id, actor, "simulation.ended", simulation_id
+                )
+        replay = await self._simulations.replay(organization_id, simulation_id)
+        if replay is None:
+            raise ResourceNotFound("La simulación no está disponible.")
+        return replay
+
+    async def begin_external_wait(
+        self,
+        actor: UUID,
+        organization: UUID,
+        simulation_id: UUID,
+        revision: int,
+        now: datetime,
+        seconds: float,
+    ) -> TurnLease:
+        """Reserve the existing bounded clock pause without creating a conversation turn."""
+        context = await self._authorize_simulation(
+            actor, organization, Permission.SIMULATION_PRACTICE, simulation_id, now
+        )
+        await self._simulations.set_context(context)
+        await self.expire_due(actor, organization, simulation_id, now)
+        current = await self._simulations.get(organization, simulation_id, for_update=True)
+        if current is None:
+            raise ResourceNotFound("La simulación no está disponible.")
+        if (
+            current.status is not SimulationStatus.RUNNING
+            or current.revision != revision
+            or current.coach_intervention_id
+        ):
+            raise Conflict("La llamada ha cambiado. Recupera su estado.")
+        previous = await self._simulations.get_lease(organization, simulation_id)
+        if previous is not None:
+            if previous.expires_at > now:
+                raise TurnInProgress("Hay un turno en proceso. Espera y recupera la llamada.")
+            await self._simulations.release_turn(previous, now)
+        command = uuid4()
+        lease = TurnLease(
+            uuid4(),
+            organization,
+            simulation_id,
+            command,
+            command_hash(revision, str(command)),
+            revision,
+            now,
+            now + timedelta(seconds=min(30, max(1, seconds))),
+        )
+        await self._simulations.reserve_turn(lease)
+        return lease
+
+    async def input_experience(
+        self, actor: UUID, organization: UUID, simulation: UUID, now: datetime
+    ) -> SimulationExperience:
+        await self._authorize_simulation(
+            actor, organization, Permission.SIMULATION_PRACTICE, simulation, now
+        )
+        await self.expire_due(actor, organization, simulation, now)
+        return await self.experience(actor, organization, simulation)
+
+    async def experience(
+        self,
+        actor: UUID,
+        organization_id: UUID,
+        simulation_id: UUID,
+    ) -> SimulationExperience:
+        replay = await self.replay(actor, organization_id, simulation_id)
+        context = await self._authorize_simulation(
+            actor,
+            organization_id,
+            Permission.SIMULATION_READ_OWN,
+            simulation_id,
+            datetime.now().astimezone(),
+        )
+        await self._scenarios.set_context(context)
+        version = await self._scenarios.get_version(
+            organization_id, replay.simulation.scenario_version_id
+        )
+        if version is None:
+            raise ResourceNotFound("La versión sellada no está disponible.")
+        scenario = await self._scenarios.get_scenario(organization_id, version.scenario_id)
+        if scenario is None:
+            raise ResourceNotFound("El escenario no está disponible.")
+        return SimulationExperience(
+            effective_replay(replay),
+            scenario.title,
+            scenario.description,
+            version.public_brief,
+            version.difficulty,
+            self._provider_mode,
+            next(
+                (
+                    item
+                    for item in replay.interventions
+                    if item.id == replay.simulation.coach_intervention_id
+                ),
+                None,
+            ),
+        )
+
+    async def replay(
+        self,
+        actor: UUID,
+        organization_id: UUID,
+        simulation_id: UUID,
+    ) -> SimulationReplay:
+        context = await self._authorize_simulation(
+            actor,
+            organization_id,
+            Permission.SIMULATION_READ_OWN,
+            simulation_id,
+            datetime.now().astimezone(),
+        )
+        await self._simulations.set_context(context)
+        result = await self._simulations.replay(organization_id, simulation_id)
+        if result is None:
+            raise ResourceNotFound("La simulación no está disponible.")
+        return result
+
+
+def apply_observation(
+    prepared: PreparedTurn, observation: TurnObservation, engine: SimulationEngine | None = None
+) -> PreparedTurn:
+    """Rebuild the candidate from its unchanged base, with server-owned elapsed time."""
+    observation = replace(
+        observation,
+        elapsed_seconds=max(
+            observation.elapsed_seconds, prepared.pending.observation.elapsed_seconds
+        ),
+    )
+    pending = (engine or SimulationEngine()).prepare_turn(
+        prepared.base,
+        prepared.version,
+        prepared.lease.command_id,
+        prepared.lease.expected_revision,
+        prepared.pending.sdr_turn.text,
+        observation,
+        prepared.lease.started_at,
+    )
+    pending = replace(
+        pending,
+        prospect_context=replace(
+            pending.prospect_context, conversation=prepared.pending.prospect_context.conversation
+        ),
+    )
+    return replace(prepared, pending=pending)
+
+
+def _idempotent_result(command: StoredCommand, digest: str) -> TurnReceipt:
+    if command.input_hash != digest:
+        raise Conflict("El identificador del comando ya se utilizó con otro contenido.")
+    return command.receipt

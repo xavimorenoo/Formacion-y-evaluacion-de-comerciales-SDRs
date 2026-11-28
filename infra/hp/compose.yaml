@@ -1,0 +1,286 @@
+name: pein-hp
+
+x-process: &process
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: '5m', max-file: '3'}
+  networks: [private]
+
+x-alpine-build: &alpine-build
+  context: .
+  dockerfile: alpine-updates.Dockerfile
+
+x-security: &security
+  PEIN_ENVIRONMENT: production
+  PEIN_INFRASTRUCTURE_ENABLED: 'true'
+  PEIN_SUPABASE_URL: ${PEIN_PUBLIC_ORIGIN:?Generate the HP environment}
+  PEIN_SUPABASE_PUBLISHABLE_KEY: ${PEIN_ANON_KEY:?Generate the HP environment}
+  PEIN_CORS_ORIGINS: '["${PEIN_PUBLIC_ORIGIN:?Generate the HP environment}"]'
+  PEIN_REDIS_URL: ${PEIN_REDIS_URL:?Generate the HP environment}
+  PEIN_LLM_PROVIDER: ${PEIN_LLM_PROVIDER:-fake}
+  PEIN_LLM_BASE_URL: ${PEIN_LLM_BASE_URL:-}
+  PEIN_LLM_MODEL: ${PEIN_LLM_MODEL:-}
+  PEIN_LLM_API_KEY: ${PEIN_LLM_API_KEY:-}
+  PEIN_STT_PROVIDER: ${PEIN_STT_PROVIDER:-fake}
+  PEIN_STT_BASE_URL: ${PEIN_STT_BASE_URL:-}
+  PEIN_STT_MODEL: ${PEIN_STT_MODEL:-}
+  PEIN_STT_API_KEY: ${PEIN_STT_API_KEY:-}
+  PEIN_TTS_PROVIDER: ${PEIN_TTS_PROVIDER:-fake}
+  PEIN_TTS_BASE_URL: ${PEIN_TTS_BASE_URL:-}
+  PEIN_TTS_MODEL: ${PEIN_TTS_MODEL:-}
+  PEIN_TTS_API_KEY: ${PEIN_TTS_API_KEY:-}
+  PEIN_TTS_VOICE: ${PEIN_TTS_VOICE:-default}
+  PEIN_LLM_CONCURRENCY: '2'
+  PEIN_VOICE_CONCURRENCY: '2'
+
+services:
+  db:
+    <<: *process
+    image: pein-hp-db:${PEIN_CODE_SHA:?Set PEIN_CODE_SHA to the checked-out commit}
+    build:
+      <<: *alpine-build
+      args:
+        BASE_IMAGE: public.ecr.aws/supabase/postgres:17.11.0.003@sha256:7374d196da7e301512cc5329e18040e0f7bb856287b323777cdadecccbc6c7e4
+        PEIN_BUILD_SHA: ${PEIN_CODE_SHA}
+    environment:
+      POSTGRES_PASSWORD: ${PEIN_DB_ADMIN_PASSWORD:?Generate the HP environment}
+      POSTGRES_DB: postgres
+      POSTGRES_HOST: /var/run/postgresql
+      PGPORT: '5432'
+      JWT_SECRET: ${PEIN_JWT_SECRET:?Generate the HP environment}
+      JWT_EXP: '3600'
+    command: [postgres, -c, config_file=/etc/postgresql/postgresql.conf, -c, shared_buffers=128MB, -c, max_connections=80, -c, work_mem=4MB]
+    volumes: [db-data:/var/lib/postgresql/data, db-config:/etc/postgresql-custom]
+    shm_size: 128m
+    mem_limit: 768m
+    cpus: 1.0
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, supabase_admin, -d, postgres]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 60s
+
+  db-init:
+    image: pein-hp-runtime:${PEIN_CODE_SHA:?Set PEIN_CODE_SHA to the checked-out commit}
+    build:
+      context: ../..
+      dockerfile: infra/hp/runtime.Dockerfile
+      args: {PEIN_BUILD_SHA: '${PEIN_CODE_SHA}'}
+    command: [python, /ops/operations.py, provision]
+    environment:
+      PEIN_DB_ADMIN_PASSWORD: ${PEIN_DB_ADMIN_PASSWORD:?Generate the HP environment}
+      PEIN_AUTH_DB_PASSWORD: ${PEIN_AUTH_DB_PASSWORD:?Generate the HP environment}
+      PEIN_REST_DB_PASSWORD: ${PEIN_REST_DB_PASSWORD:?Generate the HP environment}
+      PEIN_STORAGE_DB_PASSWORD: ${PEIN_STORAGE_DB_PASSWORD:?Generate the HP environment}
+      PEIN_RUNTIME_DB_PASSWORD: ${PEIN_RUNTIME_DB_PASSWORD:?Generate the HP environment}
+      PEIN_MIGRATOR_DB_PASSWORD: ${PEIN_MIGRATOR_DB_PASSWORD:?Generate the HP environment}
+      PEIN_WORKER_DB_PASSWORD: ${PEIN_WORKER_DB_PASSWORD:?Generate the HP environment}
+    networks: [private]
+    restart: 'no'
+    mem_limit: 256m
+    depends_on: {db: {condition: service_healthy}}
+
+  auth:
+    <<: *process
+    networks: [private, egress]
+    image: pein-hp-auth:${PEIN_CODE_SHA}
+    build:
+      <<: *alpine-build
+      args:
+        BASE_IMAGE: public.ecr.aws/supabase/gotrue:v2.199.0@sha256:85c8323c05854ba911a8b2968c513e7e1b4cf7ebf75a30124ae923e7127cf01f
+        RUNTIME_USER: supabase
+        PEIN_BUILD_SHA: ${PEIN_CODE_SHA}
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: '9999'
+      API_EXTERNAL_URL: ${PEIN_PUBLIC_ORIGIN}/auth/v1
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: ${PEIN_AUTH_DATABASE_URL:?Generate the HP environment}
+      GOTRUE_SITE_URL: ${PEIN_PUBLIC_ORIGIN}
+      GOTRUE_URI_ALLOW_LIST: ${PEIN_PUBLIC_ORIGIN}/login
+      GOTRUE_DISABLE_SIGNUP: 'false'
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: 'true'
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: 'false'
+      GOTRUE_EXTERNAL_PHONE_ENABLED: 'false'
+      GOTRUE_MAILER_AUTOCONFIRM: 'false'
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: '30'
+      GOTRUE_SMTP_MAX_FREQUENCY: 60s
+      GOTRUE_PASSWORD_MIN_LENGTH: '12'
+      GOTRUE_JWT_SECRET: ${PEIN_JWT_SECRET}
+      GOTRUE_JWT_ISSUER: ${PEIN_PUBLIC_ORIGIN}/auth/v1
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_EXP: '3600'
+      GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED: 'true'
+      GOTRUE_SMTP_HOST: ${PEIN_SMTP_HOST:?Configure SMTP on the HP}
+      GOTRUE_SMTP_PORT: ${PEIN_SMTP_PORT:?Configure SMTP on the HP}
+      GOTRUE_SMTP_USER: ${PEIN_SMTP_USER:-}
+      GOTRUE_SMTP_PASS: ${PEIN_SMTP_PASSWORD:-}
+      GOTRUE_SMTP_ADMIN_EMAIL: ${PEIN_SMTP_FROM:?Configure the sender on the HP}
+      GOTRUE_SMTP_SENDER_NAME: Pein
+      GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_INVITE: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: /auth/v1/verify
+    depends_on: {db-init: {condition: service_completed_successfully}}
+    mem_limit: 160m
+    cpus: 0.5
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:9999/health]
+      interval: 10s
+      timeout: 3s
+      retries: 15
+
+  rest:
+    <<: *process
+    image: public.ecr.aws/supabase/postgrest:v16.2@sha256:85258123312dc496ad4c2ed832154a65e9746f84df0d6d09b44229ff9230c08e
+    environment:
+      PGRST_DB_URI: ${PEIN_REST_DATABASE_URL:?Generate the HP environment}
+      PGRST_DB_SCHEMAS: public,storage
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${PEIN_JWT_SECRET}
+      PGRST_DB_POOL: '5'
+      PGRST_ADMIN_SERVER_PORT: '3001'
+      PGRST_ADMIN_SERVER_HOST: 127.0.0.1
+    depends_on: {db-init: {condition: service_completed_successfully}}
+    mem_limit: 96m
+    cpus: 0.25
+    healthcheck:
+      test: [CMD, postgrest, --ready]
+      interval: 10s
+      timeout: 3s
+      retries: 15
+
+  storage:
+    <<: *process
+    image: pein-hp-storage:${PEIN_CODE_SHA}
+    build:
+      <<: *alpine-build
+      args:
+        BASE_IMAGE: public.ecr.aws/supabase/storage-api:v1.98.7@sha256:4d72e2a446855a8c5e9c91b5772b39a28e9f492ef032bb30f2bb9e9749efca6f
+        PEIN_BUILD_SHA: ${PEIN_CODE_SHA}
+    environment:
+      ANON_KEY: ${PEIN_ANON_KEY}
+      SERVICE_KEY: ${PEIN_SERVICE_ROLE_KEY:?Generate the HP environment}
+      AUTH_JWT_SECRET: ${PEIN_JWT_SECRET}
+      DATABASE_URL: ${PEIN_STORAGE_DATABASE_URL:?Generate the HP environment}
+      POSTGREST_URL: http://rest:3000
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      FILE_SIZE_LIMIT: '52428800'
+      TENANT_ID: pein-hp
+      REGION: local
+      GLOBAL_S3_BUCKET: pein-hp
+      ENABLE_IMAGE_TRANSFORMATION: 'false'
+      DATABASE_MAX_CONNECTIONS: '5'
+    volumes: [storage-data:/var/lib/storage]
+    depends_on: {rest: {condition: service_healthy}, auth: {condition: service_healthy}}
+    mem_limit: 256m
+    cpus: 0.5
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:5000/status]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  auth-access:
+    image: pein-hp-runtime:${PEIN_CODE_SHA}
+    command: [python, /ops/operations.py, auth-access]
+    environment: {PEIN_DB_ADMIN_PASSWORD: '${PEIN_DB_ADMIN_PASSWORD}'}
+    networks: [private]
+    restart: 'no'
+    mem_limit: 256m
+    depends_on: {auth: {condition: service_healthy}}
+
+  migrate:
+    image: pein-hp-runtime:${PEIN_CODE_SHA}
+    command: [python, -m, alembic, upgrade, head]
+    environment:
+      PEIN_MIGRATION_DATABASE_URL: ${PEIN_MIGRATION_DATABASE_URL:?Generate the HP environment}
+    networks: [private]
+    restart: 'no'
+    mem_limit: 384m
+    depends_on: {auth-access: {condition: service_completed_successfully}}
+
+  redis:
+    <<: *process
+    image: pein-hp-redis:${PEIN_CODE_SHA}
+    build:
+      <<: *alpine-build
+      args:
+        BASE_IMAGE: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        PEIN_BUILD_SHA: ${PEIN_CODE_SHA}
+    environment: {REDIS_PASSWORD: '${PEIN_REDIS_PASSWORD}'}
+    command: [sh, -c, 'exec redis-server --appendonly yes --appendfsync everysec --maxmemory 64mb --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"']
+    volumes: [redis-data:/data]
+    mem_limit: 128m
+    cpus: 0.25
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    <<: *process
+    networks: [private, egress]
+    image: pein-hp-runtime:${PEIN_CODE_SHA}
+    environment:
+      <<: *security
+      PEIN_DATABASE_URL: ${PEIN_RUNTIME_DATABASE_URL:?Generate the HP environment}
+    depends_on: {migrate: {condition: service_completed_successfully}, redis: {condition: service_healthy}}
+    mem_limit: 384m
+    cpus: 0.75
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=8).close()"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+      start_period: 30s
+
+  worker:
+    <<: *process
+    networks: [private, egress]
+    image: pein-hp-runtime:${PEIN_CODE_SHA}
+    command: [python, -m, dramatiq, app.bootstrap.worker, --processes, '1', --threads, '2', --queues, pein-system, pein-evaluations]
+    environment:
+      <<: *security
+      PEIN_WORKER_DATABASE_URL: ${PEIN_WORKER_DATABASE_URL:?Generate the HP environment}
+    depends_on: {migrate: {condition: service_completed_successfully}, redis: {condition: service_healthy}}
+    mem_limit: 384m
+    cpus: 0.75
+    healthcheck:
+      test: [CMD, python, -m, app.bootstrap.worker_health]
+      interval: 30s
+      timeout: 12s
+      start_period: 20s
+      retries: 5
+
+  web:
+    <<: *process
+    networks: [private, egress]
+    image: pein-hp-web:${PEIN_CODE_SHA}
+    build:
+      context: ../..
+      dockerfile: infra/hp/web.Dockerfile
+      args: {PEIN_BUILD_SHA: '${PEIN_CODE_SHA}'}
+    ports: ['127.0.0.1:${PEIN_HTTP_PORT:-8089}:8080']
+    depends_on: {api: {condition: service_healthy}, auth: {condition: service_healthy}}
+    mem_limit: 64m
+    cpus: 0.25
+
+networks:
+  private:
+    internal: true
+  # SMTP, compatible providers and the backend's HTTPS call to Supabase Auth.
+  egress: {}
+
+volumes:
+  db-data: {}
+  db-config: {}
+  storage-data: {}
+  redis-data: {}

@@ -1,0 +1,94 @@
+.pwa-content {
+  width: min(100% - 48px, 980px);
+  margin: 3rem auto 5rem;
+}
+.pwa-content > p {
+  max-width: 70ch;
+  line-height: 1.7;
+}
+.pwa-card {
+  margin: 1.5rem 0;
+  padding: 1.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.pwa-card p {
+  line-height: 1.7;
+}
+.pwa-card h2 {
+  font-size: 1.5rem;
+}
+.pwa-card h3 {
+  font-size: 1.1rem;
+}
+.pwa-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem;
+  margin-top: 1.5rem;
+}
+.pwa-page-icon {
+  display: inline-flex;
+  padding: 1rem;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--accent-soft);
+  margin-bottom: 1rem;
+}
+.pwa-card button,
+.pwa-prompt button,
+.pwa-content > button {
+  min-height: 44px;
+}
+.pwa-card button {
+  margin: 0.4rem 0;
+}
+.pwa-prompt a {
+  pointer-events: auto;
+}
+.pwa-page ~ .pwa-prompt {
+  display: none;
+}
+.pwa-page .page-header,
+.app-topbar,
+.call-bar {
+  padding-top: max(14px, env(safe-area-inset-top));
+}
+.pwa-page {
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+@supports (height: 100dvh) {
+  .simulation-screen {
+    height: 100dvh;
+  }
+}
+@media (max-width: 760px) {
+  .composer-controls textarea {
+    padding-bottom: 25px;
+    font-size: 16px;
+  }
+  .composer-count {
+    top: auto;
+    right: 10px;
+    bottom: 7px;
+  }
+  .pwa-content {
+    margin-top: 2rem;
+  }
+  .pwa-card {
+    padding: 1.25rem;
+  }
+  .pwa-guide-grid {
+    grid-template-columns: 1fr;
+    gap: 0.5rem;
+  }
+  .app-content {
+    padding-inline: max(24px, env(safe-area-inset-left)) max(24px, env(safe-area-inset-right));
+  }
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}

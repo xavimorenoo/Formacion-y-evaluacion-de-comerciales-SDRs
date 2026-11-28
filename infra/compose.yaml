@@ -1,0 +1,57 @@
+name: pein-local
+
+services:
+  redis:
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command:
+      - sh
+      - -c
+      - exec redis-server --appendonly yes --appendfsync everysec --requirepass "$$REDIS_PASSWORD"
+    environment:
+      REDIS_PASSWORD: ${PEIN_LOCAL_REDIS_PASSWORD:?Run npm run dev:infra}
+    ports:
+      - '127.0.0.1:16379:6379'
+    volumes:
+      - redis-data:/data
+    networks:
+      - pein
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ..
+      dockerfile: infra/worker.Dockerfile
+    environment:
+      PEIN_REDIS_URL: redis://:${PEIN_LOCAL_REDIS_PASSWORD:?Run npm run dev:infra}@redis:6379/0
+      PEIN_WORKER_DATABASE_URL: postgresql+psycopg://pein_worker:${PEIN_LOCAL_WORKER_DB_PASSWORD:?Run npm run dev:infra}@supabase_db_pein-local:5432/postgres
+      PEIN_LLM_PROVIDER: ${PEIN_LLM_PROVIDER:-fake}
+      PEIN_LLM_BASE_URL: ${PEIN_LLM_BASE_URL:-}
+      PEIN_LLM_MODEL: ${PEIN_LLM_MODEL:-}
+      PEIN_LLM_API_KEY: ${PEIN_LLM_API_KEY:-}
+      PEIN_TELEMETRY_PERSISTENCE_ENABLED: ${PEIN_TELEMETRY_PERSISTENCE_ENABLED:-true}
+      PEIN_TELEMETRY_BUFFER_CAPACITY: ${PEIN_TELEMETRY_BUFFER_CAPACITY:-256}
+    networks:
+      - pein
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'python', '-m', 'app.bootstrap.worker_health']
+      interval: 30s
+      timeout: 12s
+      start_period: 15s
+      retries: 3
+    restart: unless-stopped
+
+networks:
+  pein:
+    external: true
+    name: pein-local
+
+volumes:
+  redis-data:

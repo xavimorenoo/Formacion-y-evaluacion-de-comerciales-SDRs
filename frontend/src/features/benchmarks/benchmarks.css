@@ -1,0 +1,126 @@
+.benchmark-heading h1 {
+  overflow-wrap: anywhere;
+}
+.benchmark-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 1rem 0;
+}
+.benchmark-actions button {
+  border: 1px solid #c8d8d2;
+  padding: 0.7rem 1rem;
+  border-radius: 0.5rem;
+  background: white;
+  color: #153e32;
+  font: inherit;
+  cursor: pointer;
+}
+.benchmark-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.benchmark-note {
+  border-left: 3px solid #388966;
+  background: #f0f6f3;
+  padding: 1rem;
+  line-height: 1.6;
+}
+.benchmark-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+.benchmark-card {
+  border: 1px solid #dbe6e1;
+  background: white;
+  border-radius: 1rem;
+  padding: 1.5rem;
+  min-width: 0;
+  margin: 1.2rem 0;
+}
+.benchmark-card h2 {
+  font-size: 1.35rem;
+  line-height: 1.4;
+  margin: 0.5rem 0;
+}
+.benchmark-card p {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.benchmark-series {
+  min-width: 0;
+}
+.benchmark-chart {
+  width: 100%;
+  max-height: 240px;
+  margin: 1rem 0;
+}
+.benchmark-chart text {
+  font-size: 12px;
+  fill: #657970;
+}
+.benchmark-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.benchmark-card table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.9rem;
+}
+.benchmark-card caption {
+  text-align: left;
+  margin: 0.5rem 0;
+  color: #657970;
+}
+.benchmark-card th,
+.benchmark-card td {
+  text-align: left;
+  padding: 0.7rem 0.5rem;
+  border-bottom: 1px solid #e1eae5;
+}
+.benchmark-card details {
+  margin: 1rem 0;
+  line-height: 1.7;
+}
+.benchmark-card summary {
+  cursor: pointer;
+  color: #205d47;
+  font-weight: 600;
+}
+.benchmark-history {
+  padding: 0;
+  list-style: none;
+}
+.benchmark-history li {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 1rem 0;
+  border-top: 1px solid #e1eae5;
+}
+.benchmark-history li > div {
+  flex: 1;
+  min-width: 180px;
+}
+.benchmark-history h3,
+.benchmark-history p {
+  margin: 0.25rem 0;
+}
+@media (max-width: 700px) {
+  .benchmark-grid {
+    grid-template-columns: 1fr;
+  }
+  .benchmark-card {
+    padding: 1rem;
+  }
+  .benchmark-card th,
+  .benchmark-card td {
+    padding: 0.65rem 0.25rem;
+    font-size: 0.8rem;
+  }
+}

@@ -1,0 +1,158 @@
+.learning-eyebrow {
+  color: var(--green-700, #215d4d);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.learning-tabs,
+.learning-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: center;
+  margin: 1rem 0;
+}
+.learning-tabs button,
+.learning-actions button,
+.learning-filter-panel button,
+.learning-share button,
+.moment-composer button,
+.learning-withdraw {
+  padding: 0.7rem 1rem;
+  border: 1px solid #c8d8d2;
+  border-radius: 0.5rem;
+  background: white;
+  color: #113c31;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+.learning-tabs button[aria-pressed='true'],
+.learning-filter-panel button[type='submit'],
+.moment-composer button[type='submit'] {
+  background: #123e32;
+  color: white;
+  border-color: #123e32;
+}
+.learning-share button:disabled,
+.learning-actions button:disabled,
+.moment-composer button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.learning-filter-panel,
+.learning-card {
+  border: 1px solid #dbe6e1;
+  padding: 1.4rem;
+  border-radius: 0.85rem;
+  background: #fff;
+  min-width: 0;
+}
+.learning-filter-panel {
+  margin: 1.5rem 0;
+}
+.learning-filter-panel label,
+.moment-composer label {
+  display: grid;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  min-width: 0;
+}
+.learning-filter-panel input,
+.learning-filter-panel select,
+.moment-composer input,
+.moment-composer select,
+.moment-composer textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #bccfc6;
+  border-radius: 0.45rem;
+  padding: 0.65rem;
+  color: #143b31;
+  background: white;
+  font: inherit;
+  min-width: 0;
+}
+.learning-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.85rem;
+  margin: 1rem 0;
+}
+.learning-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 1rem 0 2rem;
+}
+.learning-card h2 {
+  font-size: 1.2rem;
+  line-height: 1.4;
+  margin: 0.7rem 0;
+}
+.learning-card p,
+.learning-card blockquote {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.learning-card blockquote,
+.moment-composer blockquote {
+  margin: 1rem 0;
+  padding: 0.8rem 1rem;
+  background: #f0f6f3;
+  border-left: 3px solid #348a68;
+}
+.learning-tags,
+.learning-count {
+  color: #657970;
+  font-size: 0.84rem;
+}
+.learning-share,
+.moment-composer {
+  margin: 1.5rem 0;
+}
+.learning-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  margin: 1rem 0;
+  line-height: 1.5;
+}
+.learning-consent input {
+  margin-top: 0.3rem;
+}
+.learning-success {
+  padding: 1rem;
+  background: #e5f3ed;
+  border: 1px solid #acd3c1;
+  border-radius: 0.5rem;
+  color: #174b39;
+}
+.moment-composer form {
+  display: grid;
+  gap: 1rem;
+}
+.moment-composer textarea {
+  min-height: 6rem;
+  resize: vertical;
+}
+.learning-share h2,
+.moment-composer h2 {
+  margin-top: 0;
+}
+@media (max-width: 700px) {
+  .learning-grid {
+    grid-template-columns: 1fr;
+  }
+  .learning-filter-panel,
+  .learning-card {
+    padding: 1rem;
+  }
+  .learning-filters {
+    grid-template-columns: 1fr;
+  }
+  .learning-tabs button {
+    flex: 1 1 130px;
+  }
+}

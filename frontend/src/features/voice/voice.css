@@ -1,0 +1,77 @@
+.voice-panel {
+  padding: 1rem;
+  margin: 0.75rem 0;
+  border: 1px solid var(--border);
+  border-radius: 0.85rem;
+  background: var(--surface);
+  min-width: 0;
+}
+.call-composer.is-voice {
+  max-height: 65svh;
+  overflow-y: auto;
+}
+.voice-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.voice-heading p,
+.voice-demo,
+.voice-privacy,
+.voice-review {
+  margin: 0.4rem 0;
+  line-height: 1.5;
+}
+.voice-heading > span,
+.voice-panel small {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.voice-actions {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0.8rem 0;
+}
+.voice-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 42px;
+}
+.voice-actions .voice-secondary,
+.voice-toggle {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.voice-actions meter {
+  max-width: 130px;
+}
+.voice-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 0.6rem;
+}
+.voice-demo {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+@media (max-width: 600px) {
+  .voice-panel {
+    padding: 0.8rem;
+  }
+  .voice-actions button {
+    flex: 1 1 130px;
+  }
+  .voice-actions meter {
+    flex: 1 1 100%;
+    max-width: none;
+    width: 100%;
+  }
+}

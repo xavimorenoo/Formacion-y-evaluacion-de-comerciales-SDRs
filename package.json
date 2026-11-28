@@ -1,0 +1,50 @@
+{
+  "name": "pein",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "npm@11.19.1",
+  "engines": {
+    "node": ">=22.13.0 <23 || >=24.0.0"
+  },
+  "workspaces": [
+    "frontend"
+  ],
+  "scripts": {
+    "setup": "node scripts/tasks.mjs setup",
+    "dev": "node scripts/tasks.mjs dev",
+    "dev:backend": "node scripts/tasks.mjs backend",
+    "dev:frontend": "npm run dev --workspace frontend",
+    "dev:infra": "node scripts/tasks.mjs infra-up",
+    "infra:down": "node scripts/tasks.mjs infra-down",
+    "infra:status": "node scripts/tasks.mjs infra-status",
+    "infra:verify": "node scripts/tasks.mjs infra-verify",
+    "db:migrate": "node scripts/tasks.mjs migrate",
+    "db:check": "node scripts/tasks.mjs migration-check",
+    "admin:local": "node scripts/admin-local.mjs",
+    "seed:local": "node scripts/tasks.mjs seed-local",
+    "api:types": "node scripts/tasks.mjs api-types",
+    "test:integration": "node scripts/tasks.mjs test-integration",
+    "llm:smoke": "node scripts/tasks.mjs llm-smoke",
+    "analysis:demo": "node scripts/tasks.mjs analysis-demo",
+    "evaluation:demo": "node scripts/tasks.mjs evaluation-demo",
+    "telemetry:prune": "node scripts/tasks.mjs telemetry-prune",
+    "lint": "node scripts/tasks.mjs lint",
+    "typecheck": "node scripts/tasks.mjs typecheck",
+    "test": "node scripts/tasks.mjs test",
+    "test:e2e": "npm run test:e2e --workspace frontend",
+    "test:pwa": "npm run build --workspace frontend && npm run test:pwa --workspace frontend",
+    "format": "node scripts/tasks.mjs format",
+    "format:check": "node scripts/tasks.mjs format-check",
+    "security:scan": "node scripts/security-scan.mjs --history",
+    "security:scan:test": "node --test scripts/security-scan.test.mjs",
+    "build": "npm run build --workspace frontend",
+    "check": "node scripts/tasks.mjs check"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  },
+  "devDependencies": {
+    "supabase": "2.117.0"
+  }
+}

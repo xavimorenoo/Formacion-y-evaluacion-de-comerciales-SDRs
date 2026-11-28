@@ -1,0 +1,160 @@
+name: Pein CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: 'true'
+  PEIN_LLM_PROVIDER: fake
+  PEIN_STT_PROVIDER: fake
+  PEIN_TTS_PROVIDER: fake
+  PEIN_E2E_CHANNEL: chromium
+  UV_LINK_MODE: copy
+  UV_CACHE_DIR: ${{ github.workspace }}/.cache/uv
+  NPM_CONFIG_CACHE: ${{ github.workspace }}/.cache/npm
+
+jobs:
+  backend:
+    name: Backend quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: '0.12.11'
+          python-version: '3.12.14'
+          working-directory: backend
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-local-path: ${{ github.workspace }}/.cache/uv
+      - name: Install locked backend dependencies
+        run: uv sync --locked
+      - name: Lint
+        run: uv run --locked ruff check .
+      - name: Format
+        run: uv run --locked ruff format --check .
+      - name: Types
+        run: uv run --locked python -m mypy
+      - name: Unit tests
+        run: uv run --locked python -m pytest
+
+  frontend:
+    name: Frontend quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Secret scanner tests and scan
+        run: |
+          npm run security:scan:test
+          npm run security:scan
+      - name: Install pinned npm and locked dependencies
+        run: |
+          npm install --global npm@11.19.1 --ignore-scripts
+          npm ci
+      - name: Validate task scripts
+        run: |
+          for pein_script in scripts/*.mjs; do
+            node --check "$pein_script"
+          done
+      - name: Lint
+        run: npm run lint --workspace frontend
+      - name: Format
+        run: npm run format:check --workspace frontend
+      - name: Types
+        run: npm run typecheck --workspace frontend
+      - name: Unit tests
+        run: npm run test --workspace frontend
+      - name: Build
+        run: npm run build --workspace frontend
+
+  integration-e2e:
+    name: Integration and E2E
+    needs: [backend, frontend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: '0.12.11'
+          python-version: '3.12.14'
+          working-directory: backend
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-local-path: ${{ github.workspace }}/.cache/uv
+      - name: Install pinned npm and locked project dependencies
+        run: |
+          npm install --global npm@11.19.1 --ignore-scripts
+          npm run setup
+      - name: Install the locked Playwright Chromium
+        run: npm exec --workspace frontend -- playwright install --with-deps chromium
+      - name: Verify the generated API contract
+        run: |
+          npm run api:types
+          git diff --exit-code -- frontend/src/shared/api/schema.d.ts
+      - name: Start isolated local services and apply migrations
+        id: stack
+        timeout-minutes: 15
+        run: npm run dev:infra
+      - name: Check schema drift
+        run: npm run db:check
+      - name: Integration tests
+        timeout-minutes: 15
+        run: npm run test:integration
+      - name: Application E2E
+        timeout-minutes: 25
+        run: npm run test:e2e
+      - name: Build and test production PWA
+        timeout-minutes: 10
+        run: npm run test:pwa
+      - name: Stop local services
+        if: ${{ always() && steps.stack.outcome != 'skipped' }}
+        timeout-minutes: 3
+        run: npm run infra:down
+
+  container:
+    name: Worker container build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the existing worker image without publishing
+        run: docker build --file infra/worker.Dockerfile --tag pein-worker:ci .
+      - name: Verify imports as a non-root user without network
+        run: >-
+          docker run --rm --network none --entrypoint python pein-worker:ci
+          -c 'import os; import app.bootstrap.application; import app.evaluations.application.workflow; assert os.geteuid() != 0; print("Worker image imports successfully as non-root")'

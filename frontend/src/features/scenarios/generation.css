@@ -1,0 +1,81 @@
+.scenario-generation {
+  max-width: 1150px;
+}
+.scenario-generation .content-heading {
+  display: block;
+  margin-top: 34px;
+}
+.generation-grid,
+.generation-review-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 24px;
+}
+.generation-grid > *,
+.generation-review-grid > * {
+  min-width: 0;
+}
+.generation-grid form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.generation-grid textarea,
+.generation-grid select {
+  width: 100%;
+  min-width: 0;
+}
+.generation-grid h2,
+.generation-review h2 {
+  margin-top: 0;
+}
+.generation-grid small,
+.generation-review small {
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+.generation-guide li {
+  margin-bottom: 16px;
+  line-height: 1.6;
+}
+.generation-guide p,
+.generation-review p,
+.generation-review li {
+  line-height: 1.6;
+}
+.generation-review {
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  margin: 24px 0;
+  overflow-wrap: anywhere;
+}
+.generation-review ul {
+  padding-left: 20px;
+}
+.generation-review li {
+  margin-bottom: 12px;
+}
+.generation-confirm {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin: 16px 0;
+}
+.generation-confirm input {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+}
+@media (max-width: 800px) {
+  .generation-grid,
+  .generation-review-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .generation-review {
+    padding: 20px;
+  }
+}

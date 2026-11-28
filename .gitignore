@@ -1,0 +1,50 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.dump
+*.bak
+*.sqlite
+*.sqlite3
+*.db
+*.tgz
+*.tar
+*.zip
+*.7z
+**/.aws/
+**/.ssh/
+**/backups/
+**/private-data/
+**/credentials.json
+**/secrets.json
+
+# Dependencies and local tools
+node_modules/
+.venv/
+.tools/
+.cache/
+
+# Build and quality output
+dist/
+dev-dist/
+coverage/
+.coverage
+htmlcov/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+__pycache__/
+*.py[cod]
+*.tsbuildinfo
+*.egg-info/
+playwright-report/
+test-results/
+
+# Local logs and operating system files
+*.log
+.DS_Store
+Thumbs.db

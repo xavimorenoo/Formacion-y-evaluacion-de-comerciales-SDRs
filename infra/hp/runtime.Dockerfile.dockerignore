@@ -1,0 +1,16 @@
+**
+!backend/
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/alembic.ini
+!backend/app/
+!backend/app/**
+!backend/migrations/
+!backend/migrations/**
+!infra/
+!infra/pein-auth-access.sql
+!infra/hp/
+!infra/hp/operations.py
+**/__pycache__
+**/*.pyc
+**/.env*
