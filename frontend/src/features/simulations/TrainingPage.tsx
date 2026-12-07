@@ -13,25 +13,11 @@ import { difficultyLabels, trainingInitials } from './types';
 import './practice.css';
 
 export function TrainingPage() {
-  const { client, session } = useAuth();
-  const { selectedOrganizationId, organizations } = useWorkspace();
-  const { scenarioId } = useParams();
+  const { selectedOrganizationId: organizationId } = useWorkspace();
   const [params] = useSearchParams();
   const requestedOrganization = params.get('organization');
-  const validOrganization =
-    !requestedOrganization || organizations.some(({ id }) => id === requestedOrganization);
-  const organizationId = requestedOrganization ?? selectedOrganizationId;
-  const versionId = params.get('version') ?? '';
-  const [search, setSearch] = useState('');
-  const [sector, setSector] = useState('');
-  const [difficulty, setDifficulty] = useState('');
-  const query = useQuery({
-    queryKey: trainingKeys.catalog(session?.user.id ?? '', organizationId),
-    enabled: Boolean(validOrganization && organizationId),
-    queryFn: ({ signal }) => getTrainingCatalog(client, organizationId, signal),
-  });
 
-  if (!validOrganization) {
+  if (requestedOrganization && requestedOrganization !== organizationId) {
     return (
       <EmptyState
         icon={Library}
@@ -49,23 +35,39 @@ export function TrainingPage() {
       />
     );
   }
+  return <TrainingCatalog key={organizationId} organizationId={organizationId} />;
+}
+
+function TrainingCatalog({ organizationId }: { organizationId: string }) {
+  const { client, session } = useAuth();
+  const { scenarioId } = useParams();
+  const [params] = useSearchParams();
+  const versionId = params.get('version') ?? '';
+  const [search, setSearch] = useState('');
+  const [sector, setSector] = useState('');
+  const [difficulty, setDifficulty] = useState('');
+  const query = useQuery({
+    queryKey: trainingKeys.catalog(session?.user.id ?? '', organizationId),
+    queryFn: ({ signal }) => getTrainingCatalog(client, organizationId, signal),
+  });
 
   const scenarios = query.data?.scenarios ?? [];
   const sectors = [...new Set(scenarios.map((scenario) => scenario.sector).filter(Boolean))].sort(
     (left, right) => left.localeCompare(right, 'es'),
   );
   const text = searchable(search.trim());
+  const activeSector = sectors.includes(sector) ? sector : '';
   const filtered = scenarios.filter(
     (scenario) =>
-      (!sector || scenario.sector === sector) &&
+      (!activeSector || scenario.sector === activeSector) &&
       (!difficulty || scenario.difficulty === difficulty) &&
       [scenario.title, scenario.company_name, scenario.prospect_role].some((value) =>
         searchable(value).includes(text),
       ),
   );
   const selected = scenarioId ?? filtered[0]?.scenario_id;
-  const organizationQuery = requestedOrganization
-    ? `?organization=${encodeURIComponent(requestedOrganization)}`
+  const organizationQuery = params.has('organization')
+    ? `?organization=${encodeURIComponent(organizationId)}`
     : '';
   const catalogUrl = `/app/training${organizationQuery}`;
   function reset() {
@@ -92,7 +94,7 @@ export function TrainingPage() {
         <div className="training-filters">
           <label>
             <span className="visually-hidden">Sector</span>
-            <select value={sector} onChange={(event) => setSector(event.target.value)}>
+            <select value={activeSector} onChange={(event) => setSector(event.target.value)}>
               <option value="">Sector</option>
               {sectors.map((value) => (
                 <option key={value}>{value}</option>

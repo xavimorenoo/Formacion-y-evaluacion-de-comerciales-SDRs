@@ -21,7 +21,7 @@ export function AppShell() {
     <WorkspaceProvider
       client={client}
       userId={session.user.id}
-      initialOrganizationId={organizationId ?? search.get('organization') ?? ''}
+      routeOrganizationId={organizationId ?? search.get('organization') ?? ''}
     >
       <ShellContent />
     </WorkspaceProvider>
