@@ -19,11 +19,12 @@ async function shot(page: Page, info: TestInfo, name: string) {
 
 async function call(page: Page, coach = false) {
   await expect(page.getByText('Versión 1', { exact: true })).toBeVisible();
-  await page
-    .getByLabel('¿Cuál es tu hipótesis de dolor?')
-    .fill('El proceso manual genera demoras.');
-  if (coach) await page.getByLabel('Coach durante la llamada').check();
-  await page.getByRole('button', { name: 'Iniciar llamada', exact: true }).click();
+  await page.getByLabel('Tu hipótesis').fill('El proceso manual genera demoras.');
+  if (coach) {
+    await page.getByText('Detalles de la práctica', { exact: true }).click();
+    await page.getByLabel('Coach durante la llamada').check();
+  }
+  await page.getByRole('button', { name: 'Practicar por texto', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Conectado' })).toBeVisible({
     timeout: 20_000,
   });
@@ -32,7 +33,7 @@ async function call(page: Page, coach = false) {
     await page.getByRole('button', { name: 'Enviar', exact: true }).click();
     await expect(page.locator('.transcript-turn')).toHaveCount(2, { timeout: 30_000 });
   }
-  await page.getByRole('button', { name: 'Finalizar llamada', exact: true }).click();
+  await page.getByRole('button', { name: 'Colgar', exact: true }).click();
   await page.getByRole('link', { name: 'Ver informe', exact: true }).click();
   await expect(page.getByText('Puntuación global', { exact: true })).toBeVisible({
     timeout: 45_000,
@@ -100,7 +101,8 @@ test('repeats the sealed version after a new publication and separates assisted 
       .locator('#main-content')
       .getByRole('link', { name: 'Entrenamiento', exact: true })
       .click();
-    await page.getByRole('link', { name: 'Preparar llamada', exact: true }).click();
+    await page.getByRole('link', { name: /^Preparar llamada:/ }).click();
+    await page.getByText('Detalles de la práctica', { exact: true }).click();
     await page.getByRole('link', { name: 'Ver mis intentos de esta versión' }).click();
     await expect(
       page.getByRole('heading', { name: 'Aún no hay resultados comparables' }),

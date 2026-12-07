@@ -49,18 +49,16 @@ async function fixture(request: APIRequestContext) {
 async function finishAndShare(page: Page, person: { email: string; password: string }) {
   await login(page, person);
   await page.locator('#main-content').getByRole('link', { name: 'Entrenar', exact: true }).click();
-  await page.getByRole('link', { name: 'Preparar llamada', exact: true }).click();
-  await page
-    .getByLabel('¿Cuál es tu hipótesis de dolor?')
-    .fill('Un proceso manual genera demoras.');
-  await page.getByRole('button', { name: 'Iniciar llamada', exact: true }).click();
+  await page.getByRole('link', { name: /^Preparar llamada:/ }).click();
+  await page.getByLabel('Tu hipótesis').fill('Un proceso manual genera demoras.');
+  await page.getByRole('button', { name: 'Practicar por texto', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Conectado' })).toBeVisible({
     timeout: 15_000,
   });
   await page.getByLabel('Tu respuesta').fill('¿Cómo gestionáis actualmente este proceso?');
   await page.getByRole('button', { name: 'Enviar', exact: true }).click();
   await expect(page.locator('.transcript-turn')).toHaveCount(2, { timeout: 25_000 });
-  await page.getByRole('button', { name: 'Finalizar llamada', exact: true }).click();
+  await page.getByRole('button', { name: 'Colgar', exact: true }).click();
   await page.getByRole('link', { name: 'Ver informe', exact: true }).click();
   await expect(page.getByText('Puntuación global', { exact: true })).toBeVisible({
     timeout: 45_000,

@@ -13,14 +13,14 @@ test('authenticated shell navigates and adapts without horizontal overflow', asy
     await page.getByRole('button', { name: 'Entrar', exact: true }).click();
     await expect(page.getByRole('heading', { name: /Buenos días/ })).toBeVisible();
 
-    const home = page.getByRole('link', { name: 'Inicio', exact: true });
-    await expect(home).toHaveAttribute('aria-current', 'page');
+    const home = page.getByRole('link', { name: 'Pein, inicio', exact: true });
+    await expect(home).toHaveAttribute('href', '/app');
     const navigation =
       info.project.name === 'mobile'
         ? page.getByRole('navigation', { name: 'Navegación móvil' })
         : page.getByRole('complementary', { name: 'Navegación principal' });
     const training = navigation.getByRole('link', {
-      name: info.project.name === 'mobile' ? 'Entrenar' : 'Entrenamiento',
+      name: 'Entrenar',
       exact: true,
     });
     await training.click();

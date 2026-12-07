@@ -128,20 +128,20 @@ test('SDR dashboard uses actual attempts, filters, compatible comparisons and pi
         .click();
       await expect(page.getByText('Versión 1', { exact: true })).toBeVisible();
       await page
-        .getByLabel('¿Cuál es tu hipótesis de dolor?')
+        .getByLabel('Tu hipótesis')
         .fill('El proceso manual dificulta el trabajo del equipo.');
-      await page.getByRole('button', { name: 'Iniciar llamada' }).click();
+      await page.getByRole('button', { name: 'Practicar por texto' }).click();
       await expect(page.getByRole('status').filter({ hasText: 'Conectado' })).toBeVisible();
       await page.getByLabel('Tu respuesta').fill('¿Cómo gestionáis actualmente este proceso?');
       await page.getByRole('button', { name: 'Enviar', exact: true }).click();
       await expect(page.locator('.transcript-turn.is-prospect')).toHaveCount(1);
-      await page.getByRole('button', { name: 'Finalizar llamada' }).click();
+      await page.getByRole('button', { name: 'Colgar' }).click();
       await page.getByRole('link', { name: 'Ver informe', exact: true }).click();
       await expect(page.getByText('Puntuación global', { exact: true })).toBeVisible({
         timeout: 45_000,
       });
       await page.getByRole('link', { name: 'Entrenamiento', exact: true }).click();
-      await page.getByRole('link', { name: 'Inicio', exact: true }).click();
+      await page.getByRole('link', { name: 'Pein, inicio', exact: true }).click();
       await expect(page.locator('.dashboard-history li')).toHaveCount(index + 1);
     }
     // A separate assisted attempt uses the API/motor too; an active call remains resumable.

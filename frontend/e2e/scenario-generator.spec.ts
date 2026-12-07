@@ -54,6 +54,7 @@ test('manager generates a private draft, reviews and edits it, then explicitly p
     await page.getByLabel('Contraseña', { exact: true }).fill(person.password);
     await page.getByRole('button', { name: 'Entrar', exact: true }).click();
     await expect(page.getByRole('heading', { name: /Buenos días/ })).toBeVisible();
+    await page.locator('.management-navigation summary:visible').click();
     await page.getByRole('link', { name: 'Escenarios', exact: true }).click();
     await page.getByRole('link', { name: 'Generar con IA' }).click();
     await expect(page).toHaveURL(/\/scenarios\/generate$/);

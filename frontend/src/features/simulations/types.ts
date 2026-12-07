@@ -10,6 +10,18 @@ export type CoachingRequest = components['schemas']['CoachingRequest'];
 export type Difficulty = components['schemas']['DifficultyPreset'];
 export type Outcome = components['schemas']['Outcome'];
 
+export function trainingInitials(name: string): string {
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0] ?? '')
+      .join('')
+      .toLocaleUpperCase('es') || 'P'
+  );
+}
+
 export const difficultyLabels: Record<Difficulty, string> = {
   EASY: 'Fácil',
   MEDIUM: 'Intermedia',

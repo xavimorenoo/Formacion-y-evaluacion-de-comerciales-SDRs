@@ -28,6 +28,7 @@ test('admin creates, edits, previews, publishes and archives a scenario', async 
     await page.getByRole('button', { name: 'Crear organización', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Builder E2E', exact: true })).toBeVisible();
 
+    await page.locator('.management-navigation summary:visible').click();
     await page.getByRole('link', { name: 'Escenarios', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Escenarios de práctica.' })).toBeVisible();
     await page.getByRole('button', { name: 'Nuevo escenario' }).click();

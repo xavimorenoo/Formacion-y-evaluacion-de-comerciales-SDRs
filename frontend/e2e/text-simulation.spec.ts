@@ -31,6 +31,7 @@ test('user prepares, completes and restores a realtime text simulation', async (
     await page.getByRole('button', { name: 'Crear organización', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Simulación E2E', exact: true })).toBeVisible();
 
+    await page.locator('.management-navigation summary:visible').click();
     await page.getByRole('link', { name: 'Escenarios', exact: true }).click();
     await page.getByRole('button', { name: 'Nuevo escenario' }).click();
     await page.getByLabel('Título', { exact: true }).fill('Llamada de descubrimiento');
@@ -40,6 +41,9 @@ test('user prepares, completes and restores a realtime text simulation', async (
     await page.getByRole('button', { name: 'Crear borrador' }).click();
     await expect(page.getByText('El borrador cumple las reglas de publicación.')).toBeVisible();
     await page.getByLabel('Empresa', { exact: true }).fill('Acme Industrial');
+    await page.getByLabel('Prospecto', { exact: true }).fill('Marta Ruiz');
+    await page.getByLabel('Cargo', { exact: true }).fill('Responsable de compras');
+    await page.getByLabel('Sector', { exact: true }).fill('Logística');
     await page.getByRole('button', { name: 'Guardar' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Borrador guardado.' })).toBeVisible();
     await page.getByRole('button', { name: 'Publicar versión' }).click();
@@ -47,18 +51,45 @@ test('user prepares, completes and restores a realtime text simulation', async (
       page.getByRole('status').filter({ hasText: 'Versión 1 publicada y sellada.' }),
     ).toBeVisible();
 
-    await page.getByRole('link', { name: /Entrena/ }).click();
-    await expect(
-      page.getByRole('heading', { name: 'Entrena conversaciones reales.' }),
-    ).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Llamada de descubrimiento' })).toBeVisible();
-    await page.getByRole('link', { name: 'Preparar llamada' }).click();
-    await expect(page.getByRole('heading', { name: 'Llamada de descubrimiento' })).toBeVisible();
-    await expect(page.getByText('Acme Industrial', { exact: true })).toBeVisible();
+    await page.getByRole('link', { name: 'Entrenar', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Entrenar', exact: true })).toBeVisible();
+    const notice = page.getByRole('button', { name: 'Cerrar aviso' });
+    if (await notice.isVisible()) await notice.click();
+    const search = page.getByRole('searchbox', { name: 'Buscar escenarios' });
+    await search.fill('sin coincidencias');
+    await expect(page.getByText('No hay escenarios que coincidan con tus filtros.')).toBeVisible();
+    await page.getByRole('button', { name: 'Limpiar filtros' }).click();
+    await page.getByLabel('Sector', { exact: true }).selectOption('Logística');
+    await search.fill('acme industrial');
+    const practice = page.getByRole('link', {
+      name: 'Preparar llamada: Llamada de descubrimiento',
+    });
+    await expect(practice).toBeVisible();
+    if (process.env.PEIN_E2E_SCREENSHOTS_DIR && testInfo.project.name === 'mobile') {
+      await search.blur();
+      await page.screenshot({
+        path: path.join(
+          process.env.PEIN_E2E_SCREENSHOTS_DIR,
+          `training-${testInfo.project.name}.png`,
+        ),
+      });
+    }
+    await practice.click();
+    await expect(page.getByRole('heading', { name: 'Tu objetivo', exact: true })).toBeVisible();
+    await expect(page.getByLabel('Tu hipótesis')).toBeVisible();
     await page
-      .getByLabel('¿Cuál es tu hipótesis de dolor?')
+      .getByLabel('Tu hipótesis')
       .fill('La empresa puede tener un proceso manual que limita sus oportunidades.');
-    await page.getByRole('button', { name: 'Iniciar llamada' }).click();
+    if (process.env.PEIN_E2E_SCREENSHOTS_DIR) {
+      await page.getByLabel('Tu hipótesis').blur();
+      await page.screenshot({
+        path: path.join(
+          process.env.PEIN_E2E_SCREENSHOTS_DIR,
+          `${testInfo.project.name === 'mobile' ? 'briefing' : 'training'}-${testInfo.project.name}.png`,
+        ),
+      });
+    }
+    await page.getByRole('button', { name: 'Practicar por texto' }).click();
 
     await expect(page.getByRole('status').filter({ hasText: 'Conectado' })).toBeVisible();
     await expect(page.getByText('Modo de prueba · Respuestas simuladas')).toBeVisible();
@@ -77,11 +108,11 @@ test('user prepares, completes and restores a realtime text simulation', async (
     }
 
     await page.goBack();
-    await expect(page.getByRole('heading', { name: 'Antes de llamar' })).toBeVisible();
+    await expect(page.getByLabel('Tu hipótesis')).toBeVisible();
     await page.goForward();
     await expect(page.getByText(opening, { exact: true })).toBeVisible();
     await expect(page.getByRole('status').filter({ hasText: 'Conectado' })).toBeVisible();
-    await page.getByRole('button', { name: 'Finalizar llamada' }).click();
+    await page.getByRole('button', { name: 'Colgar' }).click();
     await expect(page.getByText('Práctica finalizada', { exact: true })).toBeVisible();
     await expect(page.getByText('El transcript completo ha quedado guardado.')).toBeVisible();
     await expect(page.getByText(opening, { exact: true })).toBeVisible();

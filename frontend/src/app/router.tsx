@@ -80,9 +80,15 @@ export const router = createBrowserRouter([
           },
           {
             path: '/report/:organizationId/:simulationId',
-            lazy: async () => ({
-              Component: (await import('../features/reports/ReportPage')).ReportPage,
-            }),
+            element: <AppShell key="own-report" />,
+            children: [
+              {
+                index: true,
+                lazy: async () => ({
+                  Component: (await import('../features/reports/ReportPage')).ReportPage,
+                }),
+              },
+            ],
           },
           {
             path: '/team-report/:organizationId/:participantId/:simulationId',
@@ -98,7 +104,7 @@ export const router = createBrowserRouter([
           },
           {
             path: '/app',
-            element: <AppShell />,
+            element: <AppShell key="workspace" />,
             children: [
               {
                 path: 'benchmarks/:versionId?',
@@ -119,15 +125,9 @@ export const router = createBrowserRouter([
                 }),
               },
               {
-                path: 'training',
+                path: 'training/:scenarioId?',
                 lazy: async () => ({
                   Component: (await import('../features/simulations/TrainingPage')).TrainingPage,
-                }),
-              },
-              {
-                path: 'training/:scenarioId',
-                lazy: async () => ({
-                  Component: (await import('../features/simulations/BriefingPage')).BriefingPage,
                 }),
               },
               {

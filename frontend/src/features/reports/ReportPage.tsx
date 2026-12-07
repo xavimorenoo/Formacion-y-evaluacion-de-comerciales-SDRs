@@ -7,6 +7,8 @@ import { Brand } from '../../shared/ui/Brand';
 import { ErrorState } from '../../shared/ui/ErrorState';
 import { LoadingState } from '../../shared/ui/LoadingState';
 import { useAuth } from '../auth/context';
+import { benchmarkKey, getBenchmark } from '../benchmarks/api';
+import { ShareReplayControls } from '../learning/ShareReplayControls';
 import { outcomeLabels } from '../simulations/types';
 import { getReport, getTeamReport, getHiringReport, reportKey, requestEvaluation } from './api';
 import { ConversationReview } from './ConversationReview';
@@ -15,7 +17,6 @@ import { ScoreSummary } from './ScoreSummary';
 import { StateChart } from './StateChart';
 import { lossLabels, type Selection } from './types';
 import './report.css';
-import { ShareReplayControls } from '../learning/ShareReplayControls';
 
 export function ReportPage() {
   const {
@@ -82,6 +83,23 @@ function ReportContent({
     },
   });
   const report = query.data;
+  const practice = !participantId && !assessmentId;
+  const versionId = practice ? (report?.scenario_version_id ?? '') : '';
+  const { data: practiceVersion } = useQuery({
+    queryKey: [...benchmarkKey(session?.user.id ?? '', organizationId), versionId, 1],
+    enabled: Boolean(query.isSuccess && session && versionId && report?.evaluation?.result),
+    queryFn: ({ signal }) => getBenchmark(client, organizationId, versionId, 1, signal),
+    select: (benchmark) => benchmark.version,
+    gcTime: 0,
+    retry: false,
+  });
+  const repeatUrl =
+    practiceVersion?.available && practiceVersion.scenario_version_id === versionId
+      ? `/app/training/${practiceVersion.scenario_id}?${new URLSearchParams({
+          version: versionId,
+          organization: organizationId,
+        })}`
+      : undefined;
   const evaluationStatus = evaluation.status;
   const { mutate } = evaluation;
   useEffect(() => {
@@ -100,37 +118,35 @@ function ReportContent({
     setSelection(value);
     requestAnimationFrame(() => {
       const turn = document.getElementById(`report-turn-${value.turnId}`);
-      turn?.scrollIntoView({ block: 'center', behavior: 'instant' });
+      turn?.scrollIntoView?.({ block: 'center', behavior: 'instant' });
       turn?.focus({ preventScroll: true });
     });
   }
   const simulationUrl = `/simulation/${organizationId}/${simulationId}`;
+  const Surface = practice ? 'div' : 'main';
   return (
-    <main className="report-page">
+    <Surface className={practice ? 'report-page practice-report' : 'report-page'}>
       <title>Pein · Informe de la llamada</title>
-      <a className="skip-link" href="#report-content">
-        Saltar al informe
-      </a>
-      <header className="report-bar">
-        <Brand to={candidate ? '/candidate' : '/app'} />
-        {assessmentId ? (
-          <Link to={candidate ? '/candidate' : '/app/hiring'}>
-            <ArrowLeft size={16} aria-hidden="true" />{' '}
-            {candidate ? 'Volver a mis pruebas' : 'Volver a selección'}
-          </Link>
-        ) : participantId ? (
-          <Link to={`/app/team/${participantId}`}>
-            <ArrowLeft size={16} aria-hidden="true" /> Volver al SDR
-          </Link>
-        ) : (
-          <>
-            <Link to="/app/training">Entrenamiento</Link>
-            <Link to={simulationUrl}>
-              <ArrowLeft size={16} aria-hidden="true" /> Volver a la llamada
-            </Link>
-          </>
-        )}
-      </header>
+      {!practice ? (
+        <>
+          <a className="skip-link" href="#report-content">
+            Saltar al informe
+          </a>
+          <header className="report-bar">
+            <Brand to={candidate ? '/candidate' : '/app'} />
+            {assessmentId ? (
+              <Link to={candidate ? '/candidate' : '/app/hiring'}>
+                <ArrowLeft size={16} aria-hidden="true" />{' '}
+                {candidate ? 'Volver a mis pruebas' : 'Volver a selección'}
+              </Link>
+            ) : (
+              <Link to={`/app/team/${participantId}`}>
+                <ArrowLeft size={16} aria-hidden="true" /> Volver al SDR
+              </Link>
+            )}
+          </header>
+        </>
+      ) : null}
       <div id="report-content">
         {query.error ? (
           <ErrorState
@@ -143,11 +159,19 @@ function ReportContent({
         ) : (
           <>
             <header className="report-heading">
-              <p className="report-eyebrow">
-                Informe post-call · Versión {report.scenario_version}
-                {participantId || assessmentId ? ' · Solo lectura' : ''}
-              </p>
-              <h1>{report.scenario_title}</h1>
+              {practice ? (
+                <>
+                  <h1>Informe de práctica</h1>
+                  <h2 className="practice-report-title">{report.scenario_title}</h2>
+                </>
+              ) : (
+                <>
+                  <p className="report-eyebrow">
+                    Informe post-call · Versión {report.scenario_version} · Solo lectura
+                  </p>
+                  <h1>{report.scenario_title}</h1>
+                </>
+              )}
               <p>
                 {report.company_name} · {report.prospect_name}
               </p>
@@ -161,16 +185,14 @@ function ReportContent({
                 </time>
               </div>
             </header>
-            <nav className="report-navigation" aria-label="Secciones del informe">
-              <a href="#report-summary">Resultado</a>
-              <a href="#report-conversation">Conversación</a>
-              <a href="#report-coach">Coach</a>
-              {report.evaluation?.result ? <a href="#report-learning">Aprendizaje</a> : null}
-            </nav>
+            {!practice || !report.evaluation?.result ? (
+              <ReportNavigation hasLearning={Boolean(report.evaluation?.result)} />
+            ) : null}
             {report.evaluation?.result ? (
               <ScoreSummary
                 result={report.evaluation.result}
                 voice={report.voice_statistics ?? null}
+                practice={practice ? { report, onSelect: select, repeatUrl } : undefined}
               />
             ) : (
               <section id="report-summary" className="report-card" aria-live="polite">
@@ -218,6 +240,7 @@ function ReportContent({
                 )}
               </section>
             )}
+            {practice && report.evaluation?.result ? <ReportNavigation hasLearning /> : null}
             {report.evaluation?.result?.metrics.point_of_no_return ? (
               <section className="report-loss" aria-labelledby="loss-heading">
                 <h2 id="loss-heading">Punto de no retorno</h2>
@@ -271,6 +294,11 @@ function ReportContent({
               <LearningReview report={report} result={report.evaluation.result} onSelect={select} />
             ) : null}
             <footer className="report-footer">
+              {practice ? (
+                <Link className="button-link" to={simulationUrl}>
+                  Volver a la llamada
+                </Link>
+              ) : null}
               {!assessmentId && !participantId && report.scenario_version_id ? (
                 <Link className="button-link" to={`/app/benchmarks/${report.scenario_version_id}`}>
                   Ver evolución y repetir esta versión
@@ -304,6 +332,17 @@ function ReportContent({
           </>
         )}
       </div>
-    </main>
+    </Surface>
+  );
+}
+
+function ReportNavigation({ hasLearning }: { hasLearning: boolean }) {
+  return (
+    <nav className="report-navigation" aria-label="Secciones del informe">
+      <a href="#report-summary">Resultado</a>
+      <a href="#report-conversation">Conversación</a>
+      <a href="#report-coach">Coach</a>
+      {hasLearning ? <a href="#report-learning">Aprendizaje</a> : null}
+    </nav>
   );
 }

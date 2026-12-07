@@ -10,13 +10,15 @@ import { accountQueryKey, WorkspaceContext } from './context';
 export function WorkspaceProvider({
   client,
   userId,
+  initialOrganizationId = '',
   children,
 }: {
   client: SupabaseClient;
   userId: string;
+  initialOrganizationId?: string;
   children: ReactNode;
 }) {
-  const [requestedOrganization, setRequestedOrganization] = useState('');
+  const [requestedOrganization, setRequestedOrganization] = useState(initialOrganizationId);
   const account = useQuery({
     queryKey: accountQueryKey(userId),
     staleTime: 0,

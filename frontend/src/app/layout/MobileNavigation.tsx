@@ -1,8 +1,9 @@
 import { NavLink } from 'react-router';
-import { accountNavigation, primaryNavigation } from './navigation';
+import { accountNavigation, primaryNavigation, type NavigationItem } from './navigation';
+import { ManagementNavigation } from './Sidebar';
 
-export function MobileNavigation() {
-  const items = [...primaryNavigation.filter((item) => item.mobile), accountNavigation];
+export function MobileNavigation({ management }: { management: NavigationItem[] }) {
+  const items = [...primaryNavigation, accountNavigation];
   return (
     <nav className="mobile-navigation" aria-label="Navegación móvil">
       {items.map((item) => {
@@ -10,15 +11,15 @@ export function MobileNavigation() {
         return (
           <NavLink
             to={item.path}
-            end={item.path === '/app'}
             key={item.path}
             className={({ isActive }) => 'mobile-nav-link' + (isActive ? ' is-active' : '')}
           >
-            <Icon aria-hidden="true" size={21} strokeWidth={1.75} />
-            <span>{item.mobileLabel ?? item.label}</span>
+            <Icon aria-hidden="true" size={20} strokeWidth={1.75} />
+            <span>{item.label}</span>
           </NavLink>
         );
       })}
+      <ManagementNavigation items={management} />
     </nav>
   );
 }
