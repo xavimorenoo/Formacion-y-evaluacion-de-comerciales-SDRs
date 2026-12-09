@@ -196,11 +196,7 @@ test('coach proposes a moment and a manager explicitly confirms it', async ({
     const sharedId = await finishAndShare(page, f.person);
     // Reload starts a fresh memory-only session, then sign in as the coach.
     await login(page, coach);
-    await page
-      .locator('#main-content')
-      .getByRole('link', { name: 'Entrenar', exact: true })
-      .click();
-    await page.getByRole('link', { name: 'Biblioteca del equipo', exact: true }).click();
+    await page.getByRole('link', { name: 'Biblioteca', exact: true }).click();
     await page.getByRole('button', { name: 'Replays compartidos', exact: true }).click();
     await page.getByRole('link', { name: 'Ver replay', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Retirar replay', exact: true })).toHaveCount(0);
@@ -216,11 +212,7 @@ test('coach proposes a moment and a manager explicitly confirms it', async ({
     await form.getByRole('button', { name: 'Enviar propuesta' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Propuesta enviada' })).toBeVisible();
     await login(page, f.person);
-    await page
-      .locator('#main-content')
-      .getByRole('link', { name: 'Entrenar', exact: true })
-      .click();
-    await page.getByRole('link', { name: 'Biblioteca del equipo', exact: true }).click();
+    await page.getByRole('link', { name: 'Biblioteca', exact: true }).click();
     await page.getByRole('button', { name: 'Propuestas por revisar' }).click();
     await expect(page.getByRole('heading', { name: 'Propuesta del formador' })).toBeVisible();
     await page.locator('.learning-card').first().scrollIntoViewIfNeeded();

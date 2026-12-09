@@ -493,8 +493,7 @@ textarea:hover {
   margin-bottom: 0;
 }
 
-.mobile-account-logout {
-  display: none;
+.account-logout {
   flex: 0 0 auto;
 }
 
@@ -2346,10 +2345,6 @@ input[type='range'] {
 
   .account-heading {
     flex-direction: column;
-  }
-
-  .mobile-account-logout {
-    display: inline-flex;
   }
 
   .pwa-prompt {

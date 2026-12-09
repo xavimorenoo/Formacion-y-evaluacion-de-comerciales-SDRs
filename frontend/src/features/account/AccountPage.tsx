@@ -39,7 +39,7 @@ export function AccountPage() {
           <h1>Tu cuenta, tu equipo.</h1>
           <p>Gestiona tu perfil y el acceso a tus organizaciones.</p>
         </div>
-        <button className="secondary-button mobile-account-logout" onClick={() => void logout()}>
+        <button className="secondary-button account-logout" onClick={() => void logout()}>
           Cerrar sesión
         </button>
       </header>

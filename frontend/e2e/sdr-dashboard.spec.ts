@@ -126,7 +126,9 @@ test('SDR dashboard uses actual attempts, filters, compatible comparisons and pi
       await page
         .getByRole('link', { name: index === 0 ? /Preparar llamada/ : /Volver a practicar/ })
         .click();
-      await expect(page.getByText('Versión 1', { exact: true })).toBeVisible();
+      const details = page.locator('.training-details');
+      await details.getByText('Detalles de la práctica', { exact: true }).click();
+      await expect(details.getByText(/· Versión 1 ·/)).toBeVisible();
       await page
         .getByLabel('Tu hipótesis')
         .fill('El proceso manual dificulta el trabajo del equipo.');
@@ -140,7 +142,7 @@ test('SDR dashboard uses actual attempts, filters, compatible comparisons and pi
       await expect(page.getByText('Puntuación global', { exact: true })).toBeVisible({
         timeout: 45_000,
       });
-      await page.getByRole('link', { name: 'Entrenamiento', exact: true }).click();
+      await page.getByRole('link', { name: 'Entrenar', exact: true }).click();
       await page.getByRole('link', { name: 'Pein, inicio', exact: true }).click();
       await expect(page.locator('.dashboard-history li')).toHaveCount(index + 1);
     }
