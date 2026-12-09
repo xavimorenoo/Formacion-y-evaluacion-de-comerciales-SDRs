@@ -59,7 +59,7 @@ test('user prepares, completes and restores a realtime text simulation', async (
     await search.fill('sin coincidencias');
     await expect(page.getByText('No hay escenarios que coincidan con tus filtros.')).toBeVisible();
     await page.getByRole('button', { name: 'Limpiar filtros' }).click();
-    await page.getByLabel('Sector', { exact: true }).selectOption('Logística');
+    await page.getByRole('combobox', { name: 'Sector', exact: true }).selectOption('Logística');
     await search.fill('acme industrial');
     const practice = page.getByRole('link', {
       name: 'Preparar llamada: Llamada de descubrimiento',

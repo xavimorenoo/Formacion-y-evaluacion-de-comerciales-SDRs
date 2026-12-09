@@ -129,6 +129,7 @@ export function DashboardPage() {
                 >
                   Ver evolución
                 </Link>
+                <Link to="/app/benchmarks">Mis benchmarks</Link>
                 <button
                   className="secondary-button"
                   onClick={() => void query.refetch()}

@@ -249,6 +249,16 @@
   background: #fff;
 }
 
+.practice-call-screen:has(> .call-composer.is-voice) {
+  height: auto;
+  min-height: 100svh;
+  overflow: visible;
+}
+
+.practice-call-screen:has(> .call-composer.is-voice) .practice-conversation-body {
+  max-height: 44svh;
+}
+
 @media (max-width: 760px), (max-height: 630px) {
   .practice-call-screen {
     display: block;

@@ -18,10 +18,11 @@ async function shot(page: Page, info: TestInfo, name: string) {
 }
 
 async function call(page: Page, coach = false) {
-  await expect(page.getByText('Versión 1', { exact: true })).toBeVisible();
+  const details = page.locator('.training-details');
+  await details.getByText('Detalles de la práctica', { exact: true }).click();
+  await expect(details.getByText(/· Versión 1 ·/)).toBeVisible();
   await page.getByLabel('Tu hipótesis').fill('El proceso manual genera demoras.');
   if (coach) {
-    await page.getByText('Detalles de la práctica', { exact: true }).click();
     await page.getByLabel('Coach durante la llamada').check();
   }
   await page.getByRole('button', { name: 'Practicar por texto', exact: true }).click();
@@ -88,10 +89,7 @@ test('repeats the sealed version after a new publication and separates assisted 
     await expect(page.getByRole('heading', { name: /Buenos días/ })).toBeVisible({
       timeout: 15_000,
     });
-    await page
-      .locator('#main-content')
-      .getByRole('link', { name: 'Entrenar', exact: true })
-      .click();
+    await page.getByRole('link', { name: 'Mi progreso', exact: true }).click();
     await page.getByRole('link', { name: 'Mis benchmarks', exact: true }).click();
     await expect(
       page.getByRole('heading', { name: 'Tu primer benchmark empieza con una práctica' }),
