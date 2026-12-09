@@ -114,52 +114,61 @@ test('live voice interrupts playback and keeps the same practice when returning 
       return microphone.stream;
     };
   });
+  const snapshot = page
+    .waitForResponse(
+      (response) =>
+        response.ok() &&
+        response.request().method() === 'GET' &&
+        /\/simulations\/[^/]+$/.test(new URL(response.url()).pathname),
+      { timeout: 90_000 },
+    )
+    .catch(() => null);
+  const receipts: boolean[] = [];
+  let bytes = 0;
+  let session: { revision: number };
+  await page.route('**/voice/config', (route) =>
+    route.fulfill({ json: { realtime_enabled: true } }),
+  );
+  await page.routeWebSocket('**/voice/live', (socket) => {
+    socket.onMessage((frame) => {
+      if (typeof frame !== 'string') {
+        expect(frame.byteLength).toBeLessThanOrEqual(8192);
+        bytes += frame.byteLength;
+        return;
+      }
+      const command = JSON.parse(frame);
+      if (command.type === 'authenticate') {
+        expect(typeof command.access_token).toBe('string');
+        socket.send(
+          JSON.stringify({ type: 'ready', revision: session.revision, input_sample_rate: 16000 }),
+        );
+      } else if (command.type === 'turn') {
+        expect(command.expected_revision).toBe(session.revision);
+        const wave = silentWave(4);
+        socket.send(
+          JSON.stringify({
+            type: 'reply',
+            command_id: command.command_id,
+            mime_type: 'audio/wav',
+            byte_count: wave.length,
+          }),
+        );
+        for (let offset = 0; offset < wave.length; offset += 8192) {
+          socket.send(wave.subarray(offset, offset + 8192));
+        }
+        socket.send(JSON.stringify({ type: 'reply_end', command_id: command.command_id }));
+      } else if (command.type === 'playback') {
+        receipts.push(command.completed);
+        socket.send(JSON.stringify({ type: 'session', session }));
+      }
+    });
+  });
   const fixture = await openCall(page, request);
   try {
     const callUrl = page.url();
-    const simulation = `${fixture.api}/organizations/${fixture.org.id}/simulations/${fixture.call.id}`;
-    const snapshot = await request.get(simulation, { headers: fixture.headers });
-    expect(snapshot.ok()).toBe(true);
-    const session = await snapshot.json();
-    const receipts: boolean[] = [];
-    let bytes = 0;
-    await page.route('**/voice/config', (route) =>
-      route.fulfill({ json: { realtime_enabled: true } }),
-    );
-    await page.routeWebSocket('**/voice/live', (socket) => {
-      socket.onMessage((frame) => {
-        if (typeof frame !== 'string') {
-          expect(frame.byteLength).toBeLessThanOrEqual(8192);
-          bytes += frame.byteLength;
-          return;
-        }
-        const command = JSON.parse(frame);
-        if (command.type === 'authenticate') {
-          expect(typeof command.access_token).toBe('string');
-          socket.send(
-            JSON.stringify({ type: 'ready', revision: session.revision, input_sample_rate: 16000 }),
-          );
-        } else if (command.type === 'turn') {
-          expect(command.expected_revision).toBe(session.revision);
-          const wave = silentWave(4);
-          socket.send(
-            JSON.stringify({
-              type: 'reply',
-              command_id: command.command_id,
-              mime_type: 'audio/wav',
-              byte_count: wave.length,
-            }),
-          );
-          for (let offset = 0; offset < wave.length; offset += 8192) {
-            socket.send(wave.subarray(offset, offset + 8192));
-          }
-          socket.send(JSON.stringify({ type: 'reply_end', command_id: command.command_id }));
-        } else if (command.type === 'playback') {
-          receipts.push(command.completed);
-          socket.send(JSON.stringify({ type: 'session', session }));
-        }
-      });
-    });
+    const response = await snapshot;
+    expect(response, 'La app debe haber recuperado el intento por su API.').not.toBeNull();
+    session = await response!.json();
     await page.getByRole('button', { name: 'Activar voz', exact: true }).click();
     await page.getByRole('button', { name: 'Activar micrófono', exact: true }).click();
     await expect(page.getByText('El comprador está escuchando', { exact: true })).toBeVisible();
