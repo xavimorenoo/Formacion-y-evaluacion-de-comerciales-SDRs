@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet('pein-hp','pein-hp-recovery')][string]$ProjectName = 'pein-hp')
+param([ValidateSet('pein-hp','pein-hp-recovery','pein-hp-voice')][string]$ProjectName = 'pein-hp')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Pein.ps1') -ProjectName $ProjectName
 # Capture resolved secrets in memory. Never print Compose config or --environment.
@@ -14,6 +14,18 @@ try {
     }
     if (@($peinConfig.services.web.ports).Count -ne 1) { throw 'Se requiere una unica entrada web.' }
     if (-not $peinConfig.networks.private.internal) { throw 'La red de datos debe ser interna.' }
+    if ($ProjectName -eq 'pein-hp-voice') {
+        if (-not $peinConfig.networks.voice.internal) { throw 'La red de inferencia debe ser interna.' }
+        foreach ($name in @('voice-provider','voice-llama','voice-whisper','voice-piper')) {
+            $networks = @($peinConfig.services.$name.networks.PSObject.Properties.Name)
+            if ($networks.Count -ne 1 -or $networks[0] -ne 'voice') {
+                throw 'Un servicio de inferencia comparte una red ajena al piloto.'
+            }
+        }
+        if ($peinConfig.services.api.environment.PEIN_PROVIDER_CA_FILE -ne '/run/pein-voice/ca.pem') {
+            throw 'Falta la CA privada en la API del piloto.'
+        }
+    }
     if ($peinConfig.services.api.environment.PEIN_ENVIRONMENT -ne 'production') { throw 'La API debe utilizar modo production.' }
     $origin = $peinConfig.services.api.environment.PEIN_SUPABASE_URL
     if (-not (Test-PeinOrigin $origin)) { throw 'Origen HTTPS de Tailscale Serve no valido.' }

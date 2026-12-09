@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import timedelta
 from typing import cast
 from uuid import uuid4
@@ -11,6 +12,7 @@ from app.ai.application.contracts import LLMFailure
 from app.organizations.application.ports import OrganizationRepository
 from app.organizations.domain.models import Membership
 from app.organizations.domain.roles import Role
+from app.prospects.domain.models import PersonaProfile
 from app.scenarios.application.ports import ScenarioRepository
 from app.scenarios.domain.models import Scenario
 from app.shared.errors import Conflict
@@ -21,12 +23,13 @@ from app.simulations.domain.models import (
     AnalysisContext,
     ProspectContext,
     ProspectPlan,
+    QuestionKind,
     SimulationStatus,
     TurnObservation,
     active_elapsed,
 )
 from app.simulations.infrastructure.fake_llm import FakeLLMAdapter
-from tests.test_scenario_domain import NOW, version
+from tests.test_scenario_domain import NOW, persona, version
 from tests.test_simulation_application import (
     MemoryOrganizations,
     MemoryScenarios,
@@ -35,9 +38,11 @@ from tests.test_simulation_application import (
 
 
 class Fixture:
-    def __init__(self) -> None:
+    def __init__(self, profile: PersonaProfile | None = None) -> None:
         self.actor, self.tenant = uuid4(), uuid4()
-        self.sealed = version(organization_id=self.tenant, scenario_id=uuid4())
+        self.sealed = version(
+            organization_id=self.tenant, scenario_id=uuid4(), persona=profile or persona()
+        )
         scenario = Scenario(
             self.sealed.scenario_id, self.tenant, "Práctica", "Objetivo", self.actor, NOW
         )
@@ -152,6 +157,53 @@ async def test_provider_failure_does_not_advance_or_persist_a_turn_and_releases_
     assert current.state == start.simulation.state
     assert current.excluded_seconds == 4
     assert fixture.simulations.lease is None and fixture.simulations.commands == {}
+
+
+async def test_interrupted_delivery_keeps_sdr_and_never_awards_the_unheard_fact() -> None:
+    fixture = Fixture(replace(persona(), skepticism=0))
+    start = await fixture.runner.start(
+        fixture.actor, fixture.tenant, fixture.sealed.id, "Hipótesis", 1, NOW
+    )
+
+    class Provider:
+        async def respond(self, context: ProspectContext) -> ProspectPlan:
+            fact = next(
+                item for item in context.available_facts if item.key == "expired_certification"
+            )
+            return ProspectPlan(fact.description, reveal_fact_keys=(fact.key,))
+
+    class Analyzer:
+        async def analyze(
+            self, text: str, context: AnalysisContext | None = None
+        ) -> TurnObservation:
+            return TurnObservation(QuestionKind.OPEN, ("expired_certification",))
+
+    spoken: list[str] = []
+
+    async def cut(text: str) -> bool:
+        assert not fixture.in_transaction and len(fixture.simulations.commands) == 0
+        spoken.append(text)
+        return False
+
+    workflow = SimulationTurnWorkflow(Provider(), analyzer=Analyzer())
+    command = uuid4()
+    request = (
+        fixture.transaction,
+        fixture.tenant,
+        start.simulation.id,
+        command,
+        1,
+        "Hola",
+        lambda: fixture.now,
+    )
+    result = await workflow.take_turn(*request, deliver=cut)
+    assert await workflow.take_turn(*request, deliver=cut) == result
+    replay = await fixture.simulations.replay(fixture.tenant, start.simulation.id)
+    assert replay is not None
+    assert result.prospect_text == "" and result.revision == 2
+    assert replay.simulation.turn_index == 1
+    assert all(fact.key != "expired_certification" for fact in replay.simulation.state.known_facts)
+    assert len(spoken) == 1
 
 
 async def test_concurrent_request_is_reserved_and_expired_reservation_is_recoverable() -> None:

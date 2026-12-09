@@ -1,8 +1,10 @@
 """Environment configuration at the application boundary."""
 
+import ssl
 from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import jwt
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -61,6 +63,15 @@ class Settings(BaseSettings):
     )
     voice_timeout_seconds: float = Field(default=20, ge=1, le=25)
     voice_concurrency: int = Field(default=4, ge=1, le=16)
+    realtime_voice_organizations: tuple[UUID, ...] = ()
+    provider_ca_file: Path | None = None
+
+    def provider_tls(self) -> ssl.SSLContext | bool:
+        if self.provider_ca_file is None:
+            return True
+        context = ssl.create_default_context()
+        context.load_verify_locations(cafile=str(self.provider_ca_file))
+        return context
 
     @field_validator(
         "llm_base_url",

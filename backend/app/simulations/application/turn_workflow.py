@@ -1,14 +1,22 @@
 """Interactive provider I/O runs between, never inside, authenticated transactions."""
 
 import asyncio
-from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
 from app.ai.application.contracts import LLMFailure
-from app.shared.errors import Conflict, DependencyUnavailable, InvalidInput
+from app.shared.errors import (
+    AccessDenied,
+    AuthenticationRequired,
+    Conflict,
+    DependencyUnavailable,
+    InvalidInput,
+    RateLimitExceeded,
+    ResourceNotFound,
+)
 from app.simulations.application.conversation_analyzer import HybridConversationAnalyzer
 from app.simulations.application.ports import (
     ConversationAnalyzer,
@@ -16,8 +24,11 @@ from app.simulations.application.ports import (
     TurnAttachmentPort,
 )
 from app.simulations.application.prospect_analysis import observe_prospect
-from app.simulations.application.service import SimulationRunner, apply_observation
+from app.simulations.application.service import PreparedTurn, SimulationRunner, apply_observation
+from app.simulations.domain.engine import SimulationEngine
 from app.simulations.domain.models import ProspectAct, ProspectPlan, TurnReceipt
+
+VoiceDelivery = Callable[[str], Awaitable[bool]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +59,8 @@ class SimulationTurnWorkflow:
         text: str,
         clock: Callable[[], datetime],
         voice_capture_id: UUID | None = None,
+        *,
+        deliver: VoiceDelivery | None = None,
     ) -> TurnReceipt:
         async with transaction() as session:
             prepared = await session.runner.prepare_turn(
@@ -58,7 +71,8 @@ class SimulationTurnWorkflow:
                 expected_revision,
                 text,
                 clock(),
-                self._timeout + 5,
+                self._timeout + (45 if deliver is not None else 5),
+                continuous_voice=deliver is not None,
             )
             if voice_capture_id is not None:
                 if session.attachments is None:
@@ -83,27 +97,86 @@ class SimulationTurnWorkflow:
                     prepared = apply_observation(prepared, observation)
                     plan = await self._prospect.respond(prepared.pending.prospect_context)
                     plan = observe_prospect(plan, prepared.version, observation)
-            async with transaction() as session:
-                receipt = await session.runner.accept_turn(session.actor, prepared, plan, clock())
-                if voice_capture_id is not None:
-                    assert session.attachments is not None
-                    await session.attachments.validate(
-                        organization_id,
-                        simulation_id,
-                        voice_capture_id,
-                        command_id,
-                        expected_revision,
-                    )
-                    await session.attachments.attach(
-                        organization_id, simulation_id, voice_capture_id, command_id
-                    )
-                return receipt
+            delivered = True
+            if deliver is not None and plan.text:
+                # The engine validates all facts and evidence before anything can be heard.
+                preview = SimulationEngine().complete_turn(
+                    prepared.pending, prepared.version, plan, clock()
+                )
+                delivered = await deliver(preview.turns[-1].text)
+            return await self._commit(
+                transaction,
+                prepared,
+                plan,
+                clock,
+                voice_capture_id,
+                playback_interrupted=not delivered,
+            )
         except (DependencyUnavailable, InvalidInput, Conflict, TimeoutError) as error:
-            async with transaction() as session:
-                await session.runner.abandon_turn(session.actor, prepared.lease, clock())
+            if deliver is not None:
+                await self._preserve_utterance(transaction, prepared, clock, voice_capture_id)
+            else:
+                async with transaction() as session:
+                    await session.runner.abandon_turn(session.actor, prepared.lease, clock())
             if isinstance(error, TimeoutError):
                 raise LLMFailure("timeout") from error
             raise
         except asyncio.CancelledError:
-            # A crash or revoked session is also recoverable through the bounded durable lease.
+            if deliver is not None:
+                await self._preserve_utterance(transaction, prepared, clock, voice_capture_id)
             raise
+
+    async def _preserve_utterance(
+        self,
+        transaction: Callable[[], AbstractAsyncContextManager[TurnSession]],
+        prepared: PreparedTurn,
+        clock: Callable[[], datetime],
+        capture: UUID | None,
+    ) -> None:
+        # A revoked session, conflicting commit or crash is bounded by the durable lease.
+        with suppress(
+            AccessDenied,
+            AuthenticationRequired,
+            Conflict,
+            DependencyUnavailable,
+            InvalidInput,
+            RateLimitExceeded,
+            ResourceNotFound,
+        ):
+            await self._commit(
+                transaction,
+                prepared,
+                ProspectPlan("", ProspectAct.SILENCE),
+                clock,
+                capture,
+                playback_interrupted=True,
+            )
+
+    @staticmethod
+    async def _commit(
+        transaction: Callable[[], AbstractAsyncContextManager[TurnSession]],
+        prepared: PreparedTurn,
+        plan: ProspectPlan,
+        clock: Callable[[], datetime],
+        capture: UUID | None,
+        *,
+        playback_interrupted: bool,
+    ) -> TurnReceipt:
+        lease = prepared.lease
+        async with transaction() as session:
+            receipt = await session.runner.accept_turn(
+                session.actor, prepared, plan, clock(), playback_interrupted=playback_interrupted
+            )
+            if capture is not None:
+                assert session.attachments is not None
+                await session.attachments.validate(
+                    lease.organization_id,
+                    lease.simulation_id,
+                    capture,
+                    lease.command_id,
+                    lease.expected_revision,
+                )
+                await session.attachments.attach(
+                    lease.organization_id, lease.simulation_id, capture, lease.command_id
+                )
+            return receipt

@@ -24,6 +24,7 @@ from app.shared.errors import (
 from app.shared.http.websocket import receive_json
 from app.shared.telemetry.context import activity_scope
 from app.simulations.api.schemas import RealtimeAuthentication
+from app.voice.api.live import LiveVoice
 from app.voice.application.workflow import VoiceSession, VoiceWorkflow
 from app.voice.domain.models import MAX_CAPTURE_BYTES, MAX_CAPTURE_MS, AudioCapture, audio_type
 
@@ -38,6 +39,7 @@ class VoiceConfig(BaseModel):
     max_duration_ms: int = MAX_CAPTURE_MS
     max_bytes: int = MAX_CAPTURE_BYTES
     audio_retained: bool = False
+    realtime_enabled: bool = False
 
 
 class CaptureStart(BaseModel):
@@ -59,6 +61,7 @@ def build_voice_router(
     allowed_origins: tuple[str, ...],
     stt_mode: Literal["fake", "compatible"],
     tts_mode: Literal["fake", "compatible"],
+    live: LiveVoice | None = None,
 ) -> APIRouter:
     router = APIRouter(
         prefix="/v1/organizations/{organization_id}/simulations/{simulation_id}/voice",
@@ -79,10 +82,20 @@ def build_voice_router(
         credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
     ) -> VoiceConfig:
         async with access.voice_session(token(credentials)) as session:
-            await session.calls.experience(
+            experience = await session.calls.experience(
                 session.actor, organization_id, simulation_id, require_input=False
             )
-        return configuration
+            available = live is not None and await live.available(
+                organization_id, session, experience
+            )
+        return configuration.model_copy(update={"realtime_enabled": available})
+
+    @router.websocket("/live")
+    async def continuous(websocket: WebSocket, organization_id: UUID, simulation_id: UUID) -> None:
+        if live is None:
+            await websocket.close(code=4403)
+            return
+        await live.serve(websocket, organization_id, simulation_id)
 
     @router.get(
         "/speech/{turn_id}",

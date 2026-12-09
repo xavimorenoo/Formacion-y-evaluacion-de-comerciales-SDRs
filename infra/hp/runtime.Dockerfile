@@ -21,6 +21,8 @@ COPY infra/pein-auth-access.sql /ops/pein-auth-access.sql
 RUN useradd --create-home --uid 10001 pein
 USER pein
 ENV PATH="/workspace/backend/.venv/bin:$PATH"
-CMD ["python", "-m", "uvicorn", "app.bootstrap.application:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-proxy-headers", "--no-access-log"]
+CMD ["python", "-m", "uvicorn", "app.bootstrap.application:create_app", "--factory", \
+     "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-proxy-headers", "--no-access-log", \
+     "--ws-max-size", "65536", "--ws-max-queue", "8"]
 ARG PEIN_BUILD_SHA
 LABEL org.opencontainers.image.revision=$PEIN_BUILD_SHA

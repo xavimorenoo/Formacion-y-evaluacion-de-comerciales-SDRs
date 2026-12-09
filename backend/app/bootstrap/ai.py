@@ -19,7 +19,9 @@ class AIProviders:
         provider: LLMPort
         if settings.llm_provider == "compatible":
             assert settings.llm_base_url is not None and settings.llm_model is not None
-            self._client = httpx.AsyncClient(trust_env=False, follow_redirects=False)
+            self._client = httpx.AsyncClient(
+                trust_env=False, follow_redirects=False, verify=settings.provider_tls()
+            )
             provider = OpenAICompatibleLLMAdapter(
                 self._client,
                 base_url=settings.llm_base_url,

@@ -400,9 +400,13 @@ class SimulationEngine:
         version: ScenarioVersion,
         plan: ProspectPlan,
         now: datetime,
+        *,
+        playback_interrupted: bool = False,
     ) -> SimulationStep:
         if version.id != pending.scenario_version_id:
             raise InvalidInput("La versión no corresponde al turno pendiente.")
+        if playback_interrupted:
+            plan = ProspectPlan("", ProspectAct.SILENCE)
         available = {item.key: item for item in pending.prospect_context.available_facts}
         unknown = set(plan.reveal_fact_keys) - set(available)
         if unknown:
@@ -506,17 +510,20 @@ class SimulationEngine:
             )
         state = replace(state, known_facts=tuple(sorted(known.values(), key=lambda item: item.key)))
         sequence += 1
+        last_turn = pending.sdr_turn if playback_interrupted else prospect_turn
         events.append(
             _event(
                 simulation.organization_id,
                 simulation.id,
                 simulation.active_branch_id,
                 sequence,
-                EventType.PROSPECT_TURN_GENERATED,
+                EventType.PROSPECT_PLAYBACK_INTERRUPTED
+                if playback_interrupted
+                else EventType.PROSPECT_TURN_GENERATED,
                 now,
                 state.active_seconds,
-                prospect_turn.id,
-                (("act", plan.act.value),),
+                last_turn.id,
+                () if playback_interrupted else (("act", plan.act.value),),
             )
         )
 
@@ -618,7 +625,7 @@ class SimulationEngine:
                     EventType.SIMULATION_ENDED,
                     now,
                     state.active_seconds,
-                    prospect_turn.id,
+                    last_turn.id,
                     (
                         ("outcome", outcome.value if outcome else None),
                         ("loss_reason", loss_reason.value if loss_reason else None),
@@ -630,7 +637,7 @@ class SimulationEngine:
             status=status,
             state=state,
             revision=simulation.revision + 1,
-            turn_index=prospect_turn.turn_index,
+            turn_index=last_turn.turn_index,
             event_sequence=sequence,
             ended_at=ended_at,
             outcome=outcome,
@@ -641,7 +648,7 @@ class SimulationEngine:
         return SimulationStep(
             updated,
             pending.snapshot,
-            (pending.sdr_turn, prospect_turn),
+            (pending.sdr_turn,) if playback_interrupted else (pending.sdr_turn, prospect_turn),
             tuple(events),
             tuple(discovered),
         )

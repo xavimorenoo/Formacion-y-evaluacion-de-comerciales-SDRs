@@ -41,8 +41,10 @@ from app.shared.security.rate_limits import (
 from app.shared.telemetry.errors import LoggingErrorTracker
 from app.shared.telemetry.metrics import Metrics
 from app.simulations.api.routes import build_simulation_router
+from app.voice.api.live import LiveVoice
 from app.voice.api.routes import build_voice_router
 from app.voice.application.workflow import VoiceWorkflow
+from app.voice.infrastructure.slots import RedisVoiceSlot
 
 
 def create_app(
@@ -156,13 +158,32 @@ def create_app(
     app.include_router(build_team_analytics_router(authenticated))
     app.include_router(build_hiring_router(authenticated))
     app.include_router(build_learning_router(authenticated))
+    voice = VoiceWorkflow(speech.stt, speech.tts)
+    live_voice = (
+        LiveVoice(
+            sessions,
+            voice,
+            RedisVoiceSlot(infrastructure.redis),
+            frozenset(configuration.realtime_voice_organizations),
+            configuration.cors_origins,
+        )
+        if infrastructure is not None
+        and infrastructure.redis is not None
+        and configuration.realtime_voice_organizations
+        and configuration.llm_provider
+        == configuration.stt_provider
+        == configuration.tts_provider
+        == "compatible"
+        else None
+    )
     app.include_router(
         build_voice_router(
             sessions,
-            VoiceWorkflow(speech.stt, speech.tts),
+            voice,
             configuration.cors_origins,
             configuration.stt_provider,
             configuration.tts_provider,
+            live_voice,
         )
     )
     return app

@@ -6,7 +6,20 @@ export interface VoiceConfig {
   max_duration_ms: number;
   max_bytes: number;
   audio_retained: false;
+  realtime_enabled: boolean;
 }
+
+export type LiveVoiceState =
+  'connecting' | 'listening' | 'speaking' | 'thinking' | 'buyer' | 'muted';
+
+export const liveVoiceLabels: Record<LiveVoiceState, string> = {
+  connecting: 'Conectando el micrófono',
+  listening: 'El comprador está escuchando',
+  speaking: 'Te estamos escuchando',
+  thinking: 'El comprador está preparando su respuesta',
+  buyer: 'El comprador está hablando',
+  muted: 'Micrófono silenciado',
+};
 
 export interface VoiceTranscript {
   capture_id: string;

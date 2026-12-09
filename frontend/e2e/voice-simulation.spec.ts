@@ -20,7 +20,7 @@ async function openCall(page: Page, request: APIRequestContext) {
     });
     const { access_token: token } = (await login.json()) as { access_token: string };
     const headers = { Authorization: `Bearer ${token}` };
-    const api = 'http://127.0.0.1:8000/v1';
+    const api = '/api/v1';
     const orgResponse = await request.post(`${api}/organizations`, {
       headers,
       data: { name: 'Laboratorio de voz', slug: `voice-${randomBytes(8).toString('hex')}` },
@@ -88,6 +88,132 @@ test.beforeEach(async ({ page }) => {
     };
   });
 });
+
+test('live voice interrupts playback and keeps the same practice when returning to text', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  type TestWindow = Window & { voicePulse: () => void; liveTrack: MediaStreamTrack };
+  await page.addInitScript(() => {
+    const observed = window as unknown as TestWindow;
+    navigator.mediaDevices.getUserMedia = async () => {
+      const audio = new AudioContext();
+      await audio.resume();
+      const microphone = audio.createMediaStreamDestination();
+      const signal = audio.createOscillator();
+      const gain = audio.createGain();
+      gain.gain.value = 0;
+      signal.connect(gain).connect(microphone);
+      signal.start();
+      observed.liveTrack = microphone.stream.getAudioTracks()[0]!;
+      observed.voicePulse = () => {
+        gain.gain.setValueAtTime(0.3, audio.currentTime);
+        gain.gain.setValueAtTime(0, audio.currentTime + 0.4);
+      };
+      return microphone.stream;
+    };
+  });
+  const fixture = await openCall(page, request);
+  try {
+    const callUrl = page.url();
+    const simulation = `${fixture.api}/organizations/${fixture.org.id}/simulations/${fixture.call.id}`;
+    const snapshot = await request.get(simulation, { headers: fixture.headers });
+    expect(snapshot.ok()).toBe(true);
+    const session = await snapshot.json();
+    const receipts: boolean[] = [];
+    let bytes = 0;
+    await page.route('**/voice/config', (route) =>
+      route.fulfill({ json: { realtime_enabled: true } }),
+    );
+    await page.routeWebSocket('**/voice/live', (socket) => {
+      socket.onMessage((frame) => {
+        if (typeof frame !== 'string') {
+          expect(frame.byteLength).toBeLessThanOrEqual(8192);
+          bytes += frame.byteLength;
+          return;
+        }
+        const command = JSON.parse(frame);
+        if (command.type === 'authenticate') {
+          expect(typeof command.access_token).toBe('string');
+          socket.send(
+            JSON.stringify({ type: 'ready', revision: session.revision, input_sample_rate: 16000 }),
+          );
+        } else if (command.type === 'turn') {
+          expect(command.expected_revision).toBe(session.revision);
+          const wave = silentWave(4);
+          socket.send(
+            JSON.stringify({
+              type: 'reply',
+              command_id: command.command_id,
+              mime_type: 'audio/wav',
+              byte_count: wave.length,
+            }),
+          );
+          for (let offset = 0; offset < wave.length; offset += 8192) {
+            socket.send(wave.subarray(offset, offset + 8192));
+          }
+          socket.send(JSON.stringify({ type: 'reply_end', command_id: command.command_id }));
+        } else if (command.type === 'playback') {
+          receipts.push(command.completed);
+          socket.send(JSON.stringify({ type: 'session', session }));
+        }
+      });
+    });
+    await page.getByRole('button', { name: 'Activar voz', exact: true }).click();
+    await page.getByRole('button', { name: 'Activar micrófono', exact: true }).click();
+    await expect(page.getByText('El comprador está escuchando', { exact: true })).toBeVisible();
+    await page.evaluate(() => (window as unknown as TestWindow).voicePulse());
+    await expect(page.getByText('El comprador está hablando', { exact: true })).toBeVisible();
+    await page.evaluate(() => (window as unknown as TestWindow).voicePulse());
+    await expect.poll(() => receipts).toEqual([false]);
+    expect(bytes).toBeGreaterThan(0);
+    await page.getByRole('button', { name: 'Silenciar', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Activar micrófono' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await page.getByRole('button', { name: 'Pasar a texto', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'Tu respuesta' })).toBeEnabled();
+    await expect(page).toHaveURL(callUrl);
+    expect(await page.evaluate(() => (window as unknown as TestWindow).liveTrack.readyState)).toBe(
+      'ended',
+    );
+    await page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        throw new DOMException('Denied', 'NotAllowedError');
+      };
+    });
+    await page.getByRole('button', { name: 'Activar voz', exact: true }).click();
+    await page.getByRole('button', { name: 'Activar micrófono', exact: true }).click();
+    await expect(page.getByRole('alert')).toHaveText(
+      'El micrófono está bloqueado. Puedes continuar por texto.',
+    );
+    await expect(page.getByRole('textbox', { name: 'Tu respuesta' })).toBeEnabled();
+    await expect(page).toHaveURL(callUrl);
+  } finally {
+    cleanup(fixture.person.id);
+  }
+});
+
+function silentWave(seconds: number) {
+  const sampleRate = 16_000;
+  const bytes = seconds * sampleRate * 2;
+  const wave = Buffer.alloc(44 + bytes);
+  wave.write('RIFF', 0);
+  wave.writeUInt32LE(36 + bytes, 4);
+  wave.write('WAVEfmt ', 8);
+  wave.writeUInt32LE(16, 16);
+  wave.writeUInt16LE(1, 20);
+  wave.writeUInt16LE(1, 22);
+  wave.writeUInt32LE(sampleRate, 24);
+  wave.writeUInt32LE(sampleRate * 2, 28);
+  wave.writeUInt16LE(2, 32);
+  wave.writeUInt16LE(16, 34);
+  wave.write('data', 36);
+  wave.writeUInt32LE(bytes, 40);
+  return wave;
+}
 
 test('voice streams microphone, reviews transcript, confirms turn and plays TTS', async ({
   page,

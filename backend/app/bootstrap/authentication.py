@@ -40,8 +40,12 @@ from app.shared.persistence.database import Database
 from app.shared.security.rate_limits import RateGuard
 from app.simulations.application.conversation_analyzer import HybridConversationAnalyzer
 from app.simulations.application.ports import ConversationAnalyzer, ProspectAgent
-from app.simulations.application.service import SimulationRunner
-from app.simulations.application.turn_workflow import SimulationTurnWorkflow, TurnSession
+from app.simulations.application.service import SimulationExperience, SimulationRunner
+from app.simulations.application.turn_workflow import (
+    SimulationTurnWorkflow,
+    TurnSession,
+    VoiceDelivery,
+)
 from app.simulations.infrastructure.fake_llm import FakeLLMAdapter
 from app.simulations.infrastructure.repository import SqlSimulations
 from app.voice.application.workflow import VoiceSession
@@ -124,7 +128,9 @@ class SessionAccess:
             )
 
     @asynccontextmanager
-    async def _turn_transaction(self, identity: VerifiedIdentity) -> AsyncIterator[TurnSession]:
+    async def _turn_transaction(
+        self, identity: VerifiedIdentity, *, regular_practice: bool = False
+    ) -> AsyncIterator[TurnSession]:
         async with self.services(identity) as services:
             runner = SimulationRunner(
                 services.simulations,
@@ -134,7 +140,7 @@ class SessionAccess:
                 services.prospect,
                 provider_mode=self._provider_mode,
                 coach_policy=services.coach_policy,
-                assessment_access=services.assessment_access,
+                assessment_access=None if regular_practice else services.assessment_access,
             )
             yield TurnSession(
                 services.user.id,
@@ -145,7 +151,9 @@ class SessionAccess:
             )
 
     @asynccontextmanager
-    async def voice_session(self, token: str) -> AsyncIterator[VoiceSession]:
+    async def voice_session(
+        self, token: str, *, regular_practice: bool = False
+    ) -> AsyncIterator[VoiceSession]:
         # Verify JWT/session again on both sides of each speech provider call.
         identity = await self.verify(token)
         async with self.services(identity) as services:
@@ -158,7 +166,7 @@ class SessionAccess:
                 services.prospect,
                 provider_mode=self._provider_mode,
                 coach_policy=services.coach_policy,
-                assessment_access=services.assessment_access,
+                assessment_access=None if regular_practice else services.assessment_access,
             )
             yield VoiceSession(
                 services.user.id, RunnerVoiceAccess(runner), services.voice, services.organizations
@@ -184,6 +192,45 @@ class SessionAccess:
             utc_now,
             voice_capture_id,
         )
+
+    async def take_live_voice_turn(
+        self,
+        token: str,
+        organization_id: UUID,
+        simulation_id: UUID,
+        command_id: UUID,
+        expected_revision: int,
+        text: str,
+        capture_id: UUID,
+        deliver: VoiceDelivery,
+    ) -> None:
+        @asynccontextmanager
+        async def transaction() -> AsyncIterator[TurnSession]:
+            identity = await self.verify(token)
+            async with self._turn_transaction(identity, regular_practice=True) as session:
+                yield session
+
+        await self._workflow.take_turn(
+            transaction,
+            organization_id,
+            simulation_id,
+            command_id,
+            expected_revision,
+            text,
+            utc_now,
+            capture_id,
+            deliver=deliver,
+        )
+
+    async def end_live_voice(
+        self, token: str, organization_id: UUID, simulation_id: UUID, expected_revision: int
+    ) -> SimulationExperience:
+        identity = await self.verify(token)
+        async with self._turn_transaction(identity, regular_practice=True) as session:
+            await session.runner.end(
+                session.actor, organization_id, simulation_id, expected_revision, utc_now()
+            )
+            return await session.runner.experience(session.actor, organization_id, simulation_id)
 
     def dependency(self) -> SessionDependency:
         bearer = HTTPBearer(auto_error=False)

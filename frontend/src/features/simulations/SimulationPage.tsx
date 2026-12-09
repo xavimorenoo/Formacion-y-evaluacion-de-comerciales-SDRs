@@ -7,6 +7,9 @@ import { ErrorState } from '../../shared/ui/ErrorState';
 import { LoadingState } from '../../shared/ui/LoadingState';
 import { useAuth } from '../auth/context';
 import { ApiError } from '../../shared/api/client';
+import { getVoiceConfig } from '../voice/api';
+import type { LiveVoiceCall } from '../voice/live';
+import { liveVoiceLabels, type LiveVoiceState } from '../voice/types';
 import { actOnCoach, endSimulation, getSimulation, trainingKeys } from './api';
 import { CoachPanel } from './CoachPanel';
 import { useSimulationRealtime, type ConnectionState } from './realtime';
@@ -21,6 +24,9 @@ import './call-room.css';
 
 const VoicePanel = lazy(() =>
   import('../voice/VoicePanel').then((module) => ({ default: module.VoicePanel })),
+);
+const RealtimeVoicePanel = lazy(() =>
+  import('../voice/RealtimeVoicePanel').then((module) => ({ default: module.RealtimeVoicePanel })),
 );
 
 const connectionLabels: Record<ConnectionState, string> = {
@@ -38,6 +44,9 @@ export function SimulationPage() {
   const [sending, setSending] = useState(false);
   const [search] = useSearchParams();
   const [voiceEnabled, setVoiceEnabled] = useState(search.get('voice') === '1');
+  const [liveVoiceState, setLiveVoiceState] = useState<LiveVoiceState | null>(null);
+  const [liveVoiceError, setLiveVoiceError] = useState<string | null>(null);
+  const [voiceHangingUp, setVoiceHangingUp] = useState(false);
   const [conversationOpen, setConversationOpen] = useState(true);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceWaitingSince, setVoiceWaitingSince] = useState<number | null>(null);
@@ -46,17 +55,34 @@ export function SimulationPage() {
   const [requestedCoachMode, setRequestedCoachMode] = useState<'ON' | 'OFF' | null>(null);
   const transcriptEnd = useRef<HTMLDivElement>(null);
   const coachCommand = useRef<CoachingRequest | null>(null);
+  const liveCall = useRef<LiveVoiceCall | null>(null);
   const query = useQuery({
     queryKey: trainingKeys.session(authSession?.user.id ?? '', organizationId, simulationId),
     enabled: Boolean(authSession && organizationId && simulationId),
     queryFn: ({ signal }) => getSimulation(client, organizationId, simulationId, signal),
   });
   const current = liveSession ?? query.data ?? null;
+  const canCheckLiveVoice = Boolean(
+    authSession &&
+    voiceEnabled &&
+    !assessmentId &&
+    current?.status === 'RUNNING' &&
+    current.coach_mode === 'OFF',
+  );
+  const voiceConfig = useQuery({
+    queryKey: ['live-voice-config', authSession?.user.id, organizationId, simulationId],
+    enabled: canCheckLiveVoice,
+    staleTime: Infinity,
+    retry: false,
+    queryFn: ({ signal }) => getVoiceConfig(client, organizationId, simulationId, signal),
+  });
+  const checkingLiveVoice = canCheckLiveVoice && voiceConfig.isPending;
+  const usingLiveVoice = canCheckLiveVoice && voiceConfig.data?.realtime_enabled === true;
   const realtime = useSimulationRealtime(
     client,
     organizationId,
     simulationId,
-    Boolean(authSession && current?.status === 'RUNNING'),
+    Boolean(authSession && current?.status === 'RUNNING' && !usingLiveVoice && !checkingLiveVoice),
     (value, awaitingTurn) => {
       setLiveSession((previous) =>
         previous && previous.revision > value.revision ? previous : value,
@@ -72,7 +98,16 @@ export function SimulationPage() {
     },
   );
   const ending = useMutation({
-    mutationFn: () => endSimulation(client, organizationId, simulationId, current?.revision ?? 0),
+    mutationFn: async () => {
+      try {
+        return await endSimulation(client, organizationId, simulationId, current?.revision ?? 0);
+      } catch (error) {
+        if (!usingLiveVoice || !(error instanceof ApiError) || error.status !== 409) throw error;
+        const latest = await getSimulation(client, organizationId, simulationId);
+        if (latest.status !== 'RUNNING') return latest;
+        return endSimulation(client, organizationId, simulationId, latest.revision);
+      }
+    },
     onSuccess: (value) => {
       setLiveSession(value);
       setSending(false);
@@ -169,13 +204,37 @@ export function SimulationPage() {
     }
   }
   function finish() {
-    if (!active || voiceBusy || ending.isPending || coaching.isPending) return;
-    if (window.confirm('¿Quieres finalizar esta llamada y conservar el transcript?'))
-      ending.mutate();
+    if (!active || voiceBusy || ending.isPending || voiceHangingUp || coaching.isPending) return;
+    if (!window.confirm('¿Quieres finalizar esta llamada y conservar el transcript?')) return;
+    if (liveCall.current?.hangup()) {
+      setVoiceHangingUp(true);
+      return;
+    }
+    liveCall.current?.close();
+    liveCall.current = null;
+    setLiveVoiceState(null);
+    ending.mutate();
+  }
+  function switchVoiceMode() {
+    setLiveVoiceError(null);
+    setLiveVoiceState(null);
+    setVoiceEnabled((value) => !value);
   }
   const prospect = simulation.public_brief;
   const connection = simulation.coach_intervention ? (
     <div className="live-connection">Pausa del coach</div>
+  ) : checkingLiveVoice || usingLiveVoice ? (
+    <div
+      className={`live-connection${liveVoiceState === 'listening' ? ' is-connected' : ''}`}
+      role="status"
+    >
+      <i aria-hidden="true" />
+      {checkingLiveVoice
+        ? 'Comprobando la voz en directo'
+        : liveVoiceState
+          ? liveVoiceLabels[liveVoiceState]
+          : 'Micrófono apagado'}
+    </div>
   ) : active ? (
     <div className={`live-connection is-${realtime.state}`} role="status">
       <i aria-hidden="true" /> {connectionLabels[realtime.state]}
@@ -191,10 +250,14 @@ export function SimulationPage() {
       className="end-call-button"
       type="button"
       onClick={finish}
-      disabled={ending.isPending || coaching.isPending || voiceBusy}
+      disabled={ending.isPending || voiceHangingUp || coaching.isPending || voiceBusy}
     >
       <PhoneOff size={18} aria-hidden="true" />
-      {ending.isPending ? 'Finalizando…' : assessmentId ? 'Finalizar llamada' : 'Colgar'}
+      {ending.isPending || voiceHangingUp
+        ? 'Finalizando…'
+        : assessmentId
+          ? 'Finalizar llamada'
+          : 'Colgar'}
     </button>
   ) : (
     <Link className="return-training" to={assessmentId ? '/candidate' : '/app/training'}>
@@ -202,7 +265,7 @@ export function SimulationPage() {
       {assessmentId ? 'Mis pruebas' : 'Entrenamiento'}
     </Link>
   );
-  const coachToggle = active && !assessmentId && (
+  const coachToggle = active && !assessmentId && !usingLiveVoice && !checkingLiveVoice && (
     <label className="coach-toggle">
       <input
         type="checkbox"
@@ -284,14 +347,41 @@ export function SimulationPage() {
                 </div>
                 <div className="practice-call-controls">
                   {coachToggle}
+                  {usingLiveVoice && !ending.isPending && !ending.isError && (
+                    <Suspense fallback={<span role="status">Abriendo el micrófono…</span>}>
+                      <RealtimeVoicePanel
+                        key={`${authSession.user.id}:${organizationId}:${simulationId}`}
+                        client={client}
+                        organization={organizationId}
+                        simulation={simulationId}
+                        callRef={liveCall}
+                        disabled={voiceHangingUp}
+                        onState={setLiveVoiceState}
+                        onSession={(value) => {
+                          setLiveSession((previous) =>
+                            previous && previous.revision > value.revision ? previous : value,
+                          );
+                          if (value.status !== 'RUNNING') setVoiceHangingUp(false);
+                        }}
+                        onFallback={(detail) => {
+                          setLiveVoiceError(detail);
+                          setLiveVoiceState(null);
+                          setVoiceEnabled(false);
+                          setVoiceHangingUp(false);
+                        }}
+                      />
+                    </Suspense>
+                  )}
                   {hangUp}
                   {active && (
                     <button
                       className="practice-call-mode"
                       type="button"
                       aria-pressed={voiceEnabled}
-                      onClick={() => setVoiceEnabled((value) => !value)}
-                      disabled={Boolean(simulation.coach_intervention)}
+                      onClick={switchVoiceMode}
+                      disabled={
+                        Boolean(simulation.coach_intervention) || ending.isPending || voiceHangingUp
+                      }
                     >
                       {voiceEnabled ? (
                         <MessageSquare size={19} aria-hidden="true" />
@@ -337,6 +427,16 @@ export function SimulationPage() {
           onRetry={() => coachAction('REWIND')}
           onDisable={() => coachAction('MODE', 'OFF')}
         />
+      ) : active && (usingLiveVoice || checkingLiveVoice) ? (
+        <footer className="call-result">
+          <div>
+            <strong>Voz en directo · Piloto</strong>
+            <span>
+              El audio se procesa durante la llamada. Solo se guarda la conversación confirmada.
+            </span>
+            {ending.error && <span role="alert">{ending.error.message}</span>}
+          </div>
+        </footer>
       ) : active ? (
         <form className={`call-composer${voiceEnabled ? ' is-voice' : ''}`} onSubmit={submit}>
           <div className="composer-heading">
@@ -415,9 +515,9 @@ export function SimulationPage() {
               <Send size={19} aria-hidden="true" /> {sending ? 'Enviando…' : 'Enviar'}
             </button>
           </div>
-          {realtime.error || ending.error || coaching.error ? (
+          {liveVoiceError || realtime.error || ending.error || coaching.error ? (
             <p className="composer-error" role="alert">
-              {realtime.error || ending.error?.message || coaching.error?.message}
+              {liveVoiceError || realtime.error || ending.error?.message || coaching.error?.message}
             </p>
           ) : null}
         </form>
@@ -427,7 +527,11 @@ export function SimulationPage() {
             <strong>
               {simulation.outcome ? outcomeLabels[simulation.outcome] : 'Llamada finalizada'}
             </strong>
-            <span>El transcript completo ha quedado guardado.</span>
+            <span>
+              {voiceConfig.data?.realtime_enabled
+                ? 'La conversación confirmada ha quedado guardada.'
+                : 'El transcript completo ha quedado guardado.'}
+            </span>
           </div>
           <Link
             className="button-link"

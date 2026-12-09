@@ -16,7 +16,9 @@ from app.voice.infrastructure.telemetry import ObservedSpeechToText, ObservedTex
 
 class SpeechProviders:
     def __init__(self, settings: Settings, observer: AIObserver | None = None) -> None:
-        self._client = httpx.AsyncClient(trust_env=False, follow_redirects=False)
+        self._client = httpx.AsyncClient(
+            trust_env=False, follow_redirects=False, verify=settings.provider_tls()
+        )
         self.stt: SpeechToTextPort = FakeSpeechToTextAdapter()
         self.tts: TextToSpeechPort = FakeTextToSpeechAdapter()
         self.stt_mode, self.tts_mode = settings.stt_provider, settings.tts_provider

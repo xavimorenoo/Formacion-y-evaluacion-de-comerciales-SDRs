@@ -42,6 +42,16 @@ class VoiceWorkflow:
     ) -> None:
         self._stt, self._tts, self._timeout = stt, tts, timeout_seconds
 
+    async def synthesize_preview(self, validated_text: str) -> SynthesizedSpeech:
+        """Speak a validated, uncommitted reply while its turn reservation is held."""
+        try:
+            async with asyncio.timeout(self._timeout):
+                return await self._tts.synthesize(validated_text)
+        except TimeoutError as error:
+            raise DependencyUnavailable(
+                "La respuesta de voz ha tardado demasiado. Continúa por texto."
+            ) from error
+
     @asynccontextmanager
     async def _wait(
         self,

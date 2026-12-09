@@ -1,0 +1,141 @@
+# Include only through Pein.ps1 -ProjectName pein-hp-voice.
+x-voice-process: &voice-process
+  init: true
+  networks: [voice]
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  logging:
+    driver: none
+
+x-voice-adapter: &voice-adapter
+  PEIN_PROVIDER_CA_FILE: /run/pein-voice/ca.pem
+  PEIN_LLM_PROVIDER: compatible
+  PEIN_LLM_BASE_URL: https://voice-provider:8443/v1
+  PEIN_LLM_MODEL: qwen3-1.7b-q8
+  PEIN_LLM_API_KEY: ''
+  PEIN_LLM_CONCURRENCY: '1'
+  PEIN_STT_PROVIDER: compatible
+  PEIN_STT_BASE_URL: https://voice-provider:8443/v1
+  PEIN_STT_MODEL: whisper-base
+  PEIN_STT_API_KEY: ''
+  PEIN_TTS_PROVIDER: compatible
+  PEIN_TTS_BASE_URL: https://voice-provider:8443/v1
+  PEIN_TTS_MODEL: piper
+  PEIN_TTS_VOICE: es_ES-davefx-medium
+  PEIN_TTS_API_KEY: ''
+  PEIN_VOICE_CONCURRENCY: '1'
+
+x-voice-ca: &voice-ca
+  type: bind
+  source: ../../.cache/hp-voice/pki/ca.pem
+  target: /run/pein-voice/ca.pem
+  read_only: true
+  bind: {create_host_path: false}
+
+services:
+  auth:
+    environment:
+      GOTRUE_MAILER_AUTOCONFIRM: 'true'
+
+  api:
+    networks: [private, egress, voice]
+    environment:
+      <<: *voice-adapter
+      PEIN_REALTIME_VOICE_ORGANIZATIONS: ${PEIN_REALTIME_VOICE_ORGANIZATIONS:-[]}
+    volumes: [*voice-ca]
+
+  worker:
+    networks: [private, egress, voice]
+    environment: *voice-adapter
+    volumes: [*voice-ca]
+
+  voice-provider:
+    <<: *voice-process
+    image: pein-hp-voice-provider:${PEIN_CODE_SHA}
+    build:
+      context: .
+      dockerfile: alpine-updates.Dockerfile
+      args:
+        BASE_IMAGE: nginx:1.30.8-alpine-slim@sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900
+        RUNTIME_USER: nginx
+        PEIN_BUILD_SHA: ${PEIN_CODE_SHA}
+    user: nginx
+    entrypoint: [nginx, '-g', 'daemon off;']
+    depends_on: [voice-llama, voice-whisper, voice-piper]
+    mem_limit: 64m
+    cpus: 0.25
+    volumes:
+      - type: bind
+        source: ./nginx.runtime.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./voice-provider.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ../../.cache/hp-voice/pki/server.pem
+        target: /run/pein-voice/server.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ../../.cache/hp-voice/pki/server.key
+        target: /run/pein-voice/server.key
+        read_only: true
+        bind: {create_host_path: false}
+
+  voice-llama:
+    <<: *voice-process
+    image: ghcr.io/ggml-org/llama.cpp:server@sha256:fd349ea1bebb5b2eb1e31987260d955261d6c9f2d72bf7768d7922e76f0dcb1a
+    command: ['--host', '0.0.0.0', '--port', '8080', '--model', '/models/Qwen3-1.7B-Q8_0.gguf', '--alias', 'qwen3-1.7b-q8', '--parallel', '1', '--threads', '3', '--ctx-size', '8192', '--reasoning', 'off', '--no-webui']
+    mem_limit: 4g
+    cpus: 3
+    volumes:
+      - type: bind
+        source: ../../.cache/hp-voice/models/Qwen3-1.7B-Q8_0.gguf
+        target: /models/Qwen3-1.7B-Q8_0.gguf
+        read_only: true
+        bind: {create_host_path: false}
+
+  voice-whisper:
+    <<: *voice-process
+    image: ghcr.io/ggml-org/whisper.cpp:main@sha256:3035ceb84e41a5b80466faeb92fc154d3ed2325ccb6b17d1369bf5afbbe68597
+    entrypoint: [whisper-server]
+    command: ['--host', '0.0.0.0', '--port', '8080', '--model', '/models/ggml-base.bin', '--language', 'es', '--threads', '2', '--convert', '--tmp-dir', '/tmp']
+    mem_limit: 768m
+    cpus: 2
+    volumes:
+      - type: bind
+        source: ../../.cache/hp-voice/models/ggml-base.bin
+        target: /models/ggml-base.bin
+        read_only: true
+        bind: {create_host_path: false}
+
+  voice-piper:
+    <<: *voice-process
+    image: pein-hp-piper:${PEIN_CODE_SHA:?Set PEIN_CODE_SHA to the checked-out commit}
+    build:
+      context: .
+      dockerfile: voice-piper.Dockerfile
+    mem_limit: 512m
+    cpus: 1
+    volumes:
+      - type: bind
+        source: ../../.cache/hp-voice/models/es_ES-davefx-medium.onnx
+        target: /models/es_ES-davefx-medium.onnx
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ../../.cache/hp-voice/models/es_ES-davefx-medium.onnx.json
+        target: /models/es_ES-davefx-medium.onnx.json
+        read_only: true
+        bind: {create_host_path: false}
+
+networks:
+  voice:
+    internal: true

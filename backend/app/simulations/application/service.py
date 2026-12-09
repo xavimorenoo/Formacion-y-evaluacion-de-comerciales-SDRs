@@ -27,6 +27,7 @@ from app.simulations.domain.models import (
     AnalysisContext,
     ConversationMessage,
     PendingTurn,
+    ProspectAct,
     ProspectPlan,
     Simulation,
     SimulationReplay,
@@ -169,6 +170,8 @@ class SimulationRunner:
         text: str,
         now: datetime,
         lease_seconds: float = 20,
+        *,
+        continuous_voice: bool = False,
     ) -> PreparedTurn | TurnReceipt:
         context = await self._authorize_simulation(
             actor, organization_id, Permission.SIMULATION_PRACTICE, simulation_id, now
@@ -184,6 +187,8 @@ class SimulationRunner:
         simulation = await self._simulations.get(organization_id, simulation_id, for_update=True)
         if simulation is None:
             raise ResourceNotFound("La simulación no está disponible.")
+        if continuous_voice and simulation.coach_mode is not CoachMode.OFF:
+            raise Conflict("Desactiva el coach para usar la voz en directo.")
         existing = await self._simulations.get_command(
             organization_id, simulation_id, client_command_id
         )
@@ -251,7 +256,13 @@ class SimulationRunner:
         )
 
     async def accept_turn(
-        self, actor: UUID, prepared: PreparedTurn, plan: ProspectPlan, now: datetime
+        self,
+        actor: UUID,
+        prepared: PreparedTurn,
+        plan: ProspectPlan,
+        now: datetime,
+        *,
+        playback_interrupted: bool = False,
     ) -> TurnReceipt:
         lease = prepared.lease
         context = await self._authorize_simulation(
@@ -289,7 +300,9 @@ class SimulationRunner:
                 clock_pause_until=None,
             ),
         )
-        step = self._engine.complete_turn(pending, prepared.version, plan, now)
+        step = self._engine.complete_turn(
+            pending, prepared.version, plan, now, playback_interrupted=playback_interrupted
+        )
         if step.simulation.coach_mode is CoachMode.ON:
             if self._coach_policy is None:
                 raise DependencyUnavailable("La política del coach no está configurada.")
@@ -301,8 +314,8 @@ class SimulationRunner:
             lease.command_id,
             step.simulation.revision,
             step.simulation.status,
-            step.turns[-1].text,
-            plan.act,
+            "" if playback_interrupted else step.turns[-1].text,
+            ProspectAct.SILENCE if playback_interrupted else plan.act,
             step.simulation.outcome,
             step.simulation.loss_reason,
         )
