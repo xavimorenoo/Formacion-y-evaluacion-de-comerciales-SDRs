@@ -6,6 +6,8 @@ import type { LiveVoiceState } from './types';
 import { UtteranceCapture, type AudioFrame } from './utterance';
 
 const unavailable = 'No se pudo mantener la voz en directo. Puedes continuar por texto.';
+// Allow the server its authentication and local voice preparation windows.
+const openingTimeoutMs = 45_000;
 
 type Reply = {
   id: string;
@@ -93,7 +95,7 @@ export class LiveVoiceCall {
       socket.addEventListener('message', ({ data }) => this.receive(data));
       socket.addEventListener('error', () => this.fail(unavailable));
       socket.addEventListener('close', () => this.fail(unavailable));
-      this.openingTimer = window.setTimeout(() => this.fail(unavailable), 12_000);
+      this.openingTimer = window.setTimeout(() => this.fail(unavailable), openingTimeoutMs);
       document.addEventListener('visibilitychange', this.onVisibility);
     } catch (error) {
       this.fail(

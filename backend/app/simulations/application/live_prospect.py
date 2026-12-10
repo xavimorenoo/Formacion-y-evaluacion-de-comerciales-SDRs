@@ -52,7 +52,6 @@ _CLARIFICATIONS = (
 _HANG_UP = "Voy a terminar la llamada."
 _REJECT = "Todavía no veo motivo para una reunión."
 _ACCEPT = "De acuerdo, reservemos una reunión."
-_DEADLINE = "El tiempo de la llamada ha finalizado."
 _GOODBYE = re.compile(r"\b(?:hasta luego|hasta pronto|me despido|cuelgo)\b", re.I)
 _MAX_TOPICS = 32
 _MIN_SIMILARITY = 0.72
@@ -98,15 +97,11 @@ class PreparedVoiceProspect:
     prototypes: tuple[tuple[_Prototype, tuple[float, ...]], ...]
 
     def prewarm_phrases(self) -> tuple[str, ...]:
-        # Only generic or public text is rendered before a turn grants disclosure.
+        # Prepare common opening replies. Other clips are rendered on first use.
         return (
             self._identity_reply(),
-            *_INTENT_REPLIES.values(),
+            _INTENT_REPLIES["opener"],
             *_CLARIFICATIONS,
-            _HANG_UP,
-            _REJECT,
-            _ACCEPT,
-            _DEADLINE,
         )
 
     def _identity_reply(self) -> str:
