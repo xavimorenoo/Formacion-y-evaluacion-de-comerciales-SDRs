@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -6,8 +7,8 @@ import httpx
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from app.bootstrap import ai as ai_bootstrap
 from app.bootstrap import application as bootstrap
-from app.bootstrap.ai import AIProviders
 from app.bootstrap.settings import Settings
 from app.bootstrap.speech import SpeechProviders
 from app.shared.telemetry.ai import AIObserver
@@ -58,22 +59,27 @@ async def test_live_voice_is_private_single_call_and_only_commits_played_reply(
     token, organization, started = await practice(identity)
     foreign, _ = await identity.account()
     base = f"/v1/organizations/{organization}/simulations/{started['id']}/voice"
+    embedding_calls: list[tuple[str, ...]] = []
 
-    def fake_ai(settings: Settings, observer: AIObserver | None = None) -> AIProviders:
-        return AIProviders(settings.model_copy(update={"llm_provider": "fake"}), observer)
+    class FakeEmbeddings:
+        def __init__(self, client: httpx.AsyncClient, base_url: str, model: str) -> None:
+            pass
+
+        async def embed(self, inputs: Sequence[str]) -> tuple[tuple[float, ...], ...]:
+            embedding_calls.append(tuple(inputs))
+            return tuple((1.0, 0.0) for _ in inputs)
 
     def fake_speech(settings: Settings, observer: AIObserver | None = None) -> SpeechProviders:
         return SpeechProviders(
             settings.model_copy(update={"stt_provider": "fake", "tts_provider": "fake"}), observer
         )
 
-    monkeypatch.setattr(bootstrap, "AIProviders", fake_ai)
+    monkeypatch.setattr(ai_bootstrap, "OpenAICompatibleVoiceEmbeddings", FakeEmbeddings)
     monkeypatch.setattr(bootstrap, "SpeechProviders", fake_speech)
     app = bootstrap.create_app(
         Settings(
-            llm_provider="compatible",
-            llm_model="test",
-            llm_base_url="https://model.example.test/v1",
+            voice_embeddings_model="multilingual-e5-small",
+            voice_embeddings_base_url="https://model.example.test/v1",
             stt_provider="compatible",
             stt_model="test",
             stt_base_url="https://model.example.test/v1",
@@ -107,10 +113,16 @@ async def test_live_voice_is_private_single_call_and_only_commits_played_reply(
                 "revision": 1,
                 "input_sample_rate": 16_000,
             }
+            assert len(embedding_calls) == 1
+            assert all(text.startswith("passage: ") for text in embedding_calls[0])
             async with websocket(app, base + "/live", ORIGIN) as duplicate:
                 await duplicate.send_json(auth)
                 assert (await duplicate.receive_json())["type"] == "error"
+            assert len(embedding_calls) == 1
             interrupted = await receive_reply(socket, 1, completed=False)
+            assert len(embedding_calls) == 2
+            assert len(embedding_calls[1]) == 1
+            assert embedding_calls[1][0].startswith("query: ")
             assert interrupted["revision"] == 2
             assert [turn["speaker"] for turn in interrupted["turns"]] == ["SDR"]
             delivered = await receive_reply(socket, 2, completed=True)

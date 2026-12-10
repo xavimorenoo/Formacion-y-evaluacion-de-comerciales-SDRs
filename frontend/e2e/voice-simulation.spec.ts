@@ -119,7 +119,9 @@ test('live voice interrupts playback and keeps the same practice when returning 
       (response) =>
         response.ok() &&
         response.request().method() === 'GET' &&
-        /\/simulations\/[^/]+$/.test(new URL(response.url()).pathname),
+        /^\/api\/v1\/organizations\/[^/]+\/simulations\/[^/]+$/.test(
+          new URL(response.url()).pathname,
+        ),
       { timeout: 90_000 },
     )
     .catch(() => null);

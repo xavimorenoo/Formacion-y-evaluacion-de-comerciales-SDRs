@@ -14,7 +14,7 @@ from pydantic import Field, StrictBool, ValidationError
 from app.coaching.domain.models import CoachMode
 from app.identity.domain.models import VerifiedIdentity
 from app.organizations.domain.roles import Role
-from app.scenarios.domain.models import utc_now
+from app.scenarios.domain.models import ScenarioVersion, utc_now
 from app.shared.errors import (
     AccessDenied,
     AuthenticationRequired,
@@ -33,11 +33,12 @@ from app.simulations.api.schemas import (
     SimulationSessionResponse,
     StrictModel,
 )
+from app.simulations.application.live_prospect import PreparedVoiceProspect, VoiceProspectSelector
 from app.simulations.application.service import SimulationExperience
 from app.simulations.application.turn_workflow import VoiceDelivery
 from app.simulations.domain.models import SimulationStatus
 from app.voice.application.workflow import VoiceSession, VoiceWorkflow
-from app.voice.domain.models import MAX_CAPTURE_MS, AudioCapture
+from app.voice.domain.models import MAX_CAPTURE_MS, AudioCapture, SynthesizedSpeech
 
 SAMPLE_RATE = 16_000
 BYTE_RATE = SAMPLE_RATE * 2
@@ -45,6 +46,7 @@ MAX_FRAME = 8_192
 MAX_PCM = MAX_CAPTURE_MS * BYTE_RATE // 1000
 MAX_SOCKET_SECONDS = 600
 MAX_REPLY_MS = 15_000
+MAX_CACHED_AUDIO_BYTES = 8 * 1024 * 1024
 _MALFORMED = "El mensaje de voz en directo no es válido. Continúa por texto."
 _UNAVAILABLE = "La voz en directo no está disponible. Continúa por texto."
 
@@ -66,7 +68,12 @@ class LiveVoiceAccess(Protocol):
         text: str,
         capture_id: UUID,
         deliver: VoiceDelivery,
+        prospect: PreparedVoiceProspect,
     ) -> None: ...
+
+    async def live_voice_version(
+        self, token: str, organization_id: UUID, simulation_id: UUID
+    ) -> ScenarioVersion: ...
 
     async def end_live_voice(
         self, token: str, organization_id: UUID, simulation_id: UUID, expected_revision: int
@@ -93,6 +100,28 @@ class Finish(StrictModel):
     type: Literal["stop", "hangup"]
 
 
+class CallAudio:
+    """Keep approved WAVs in one authenticated call, under a fixed byte budget."""
+
+    def __init__(self, workflow: VoiceWorkflow) -> None:
+        self._workflow = workflow
+        self._clips: dict[str, SynthesizedSpeech] = {}
+        self._size = 0
+
+    async def speak(self, text: str) -> SynthesizedSpeech:
+        existing = self._clips.get(text)
+        if existing is not None:
+            return existing
+        audio = await self._workflow.synthesize_preview(text)
+        if (
+            audio.duration_ms <= MAX_REPLY_MS
+            and self._size + len(audio.content) <= MAX_CACHED_AUDIO_BYTES
+        ):
+            self._clips[text] = audio
+            self._size += len(audio.content)
+        return audio
+
+
 class LiveVoice:
     def __init__(
         self,
@@ -101,12 +130,14 @@ class LiveVoice:
         slots: VoiceSlot,
         organizations: frozenset[UUID],
         allowed_origins: tuple[str, ...],
+        selector: VoiceProspectSelector,
     ) -> None:
         self._access = access
         self._workflow = workflow
         self._slots = slots
         self._organizations = organizations
         self._origins = allowed_origins
+        self._selector = selector
 
     async def available(
         self, organization: UUID, session: VoiceSession, experience: SimulationExperience
@@ -151,6 +182,15 @@ class LiveVoice:
                 self._slots.reserve(MAX_SOCKET_SECONDS + 15),
                 asyncio.timeout(max(0, min(MAX_SOCKET_SECONDS, authorized_for))),
             ):
+                version = await self._access.live_voice_version(token, organization, simulation)
+                sounds = CallAudio(self._workflow)
+                async with asyncio.timeout(30):
+                    prospect = await self._selector.prepare(version)
+                    for text in prospect.prewarm_phrases():
+                        await sounds.speak(text)
+                current = await self._current(token, organization, simulation, require_input=True)
+                if current.replay.simulation.status is not SimulationStatus.RUNNING:
+                    raise Conflict("La práctica ya no está activa.")
                 await websocket.send_json(
                     {
                         "type": "ready",
@@ -169,7 +209,14 @@ class LiveVoice:
                     else:
                         frame, audio = incoming
                         current, finish = await self._turn(
-                            websocket, token, organization, simulation, frame, audio
+                            websocket,
+                            token,
+                            organization,
+                            simulation,
+                            frame,
+                            audio,
+                            prospect,
+                            sounds,
                         )
                     if finish is not None and finish.type == "hangup":
                         # The turn has committed before ending, including an interrupted reply.
@@ -216,6 +263,8 @@ class LiveVoice:
         simulation: UUID,
         frame: LiveTurn,
         audio: AudioCapture,
+        prospect: PreparedVoiceProspect,
+        sounds: CallAudio,
     ) -> tuple[SimulationExperience, Finish | None]:
         current = await self._current(token, organization, simulation, require_input=True)
         if current.replay.simulation.coach_mode is not CoachMode.OFF:
@@ -227,7 +276,9 @@ class LiveVoice:
             nonlocal disconnected, finish
             if disconnected:
                 return False
-            result = await self._deliver(websocket, token, organization, simulation, frame, text)
+            result = await self._deliver(
+                websocket, token, organization, simulation, frame, text, sounds
+            )
             if isinstance(result, Finish):
                 finish = result
                 return False
@@ -259,6 +310,7 @@ class LiveVoice:
                 captured.text,
                 captured.id,
                 deliver,
+                prospect,
             )
         if disconnected:
             raise WebSocketDisconnect(code=1000)
@@ -272,8 +324,9 @@ class LiveVoice:
         simulation: UUID,
         frame: LiveTurn,
         text: str,
+        sounds: CallAudio,
     ) -> bool | Finish | None:
-        audio = await self._workflow.synthesize_preview(text)
+        audio = await sounds.speak(text)
         if audio.duration_ms > MAX_REPLY_MS:
             raise DependencyUnavailable("La respuesta supera el límite de voz en directo.")
         current = await self._current(token, organization, simulation, require_input=False)

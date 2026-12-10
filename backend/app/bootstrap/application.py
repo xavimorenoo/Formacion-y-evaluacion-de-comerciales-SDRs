@@ -166,14 +166,13 @@ def create_app(
             RedisVoiceSlot(infrastructure.redis),
             frozenset(configuration.realtime_voice_organizations),
             configuration.cors_origins,
+            ai.voice_prospect,
         )
         if infrastructure is not None
         and infrastructure.redis is not None
         and configuration.realtime_voice_organizations
-        and configuration.llm_provider
-        == configuration.stt_provider
-        == configuration.tts_provider
-        == "compatible"
+        and ai.voice_prospect is not None
+        and configuration.stt_provider == configuration.tts_provider == "compatible"
         else None
     )
     app.include_router(

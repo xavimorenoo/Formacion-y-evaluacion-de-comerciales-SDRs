@@ -18,6 +18,7 @@ from app.shared.errors import (
     ResourceNotFound,
 )
 from app.simulations.application.conversation_analyzer import HybridConversationAnalyzer
+from app.simulations.application.live_prospect import PreparedVoiceProspect
 from app.simulations.application.ports import (
     ConversationAnalyzer,
     ProspectAgent,
@@ -61,6 +62,7 @@ class SimulationTurnWorkflow:
         voice_capture_id: UUID | None = None,
         *,
         deliver: VoiceDelivery | None = None,
+        live_prospect: PreparedVoiceProspect | None = None,
     ) -> TurnReceipt:
         async with transaction() as session:
             prepared = await session.runner.prepare_turn(
@@ -93,9 +95,13 @@ class SimulationTurnWorkflow:
                 plan = ProspectPlan("El tiempo de la llamada ha finalizado.", ProspectAct.HANG_UP)
             else:
                 async with asyncio.timeout(self._timeout):
-                    observation = await self._analyzer.analyze(text, prepared.analysis_context)
-                    prepared = apply_observation(prepared, observation)
-                    plan = await self._prospect.respond(prepared.pending.prospect_context)
+                    if live_prospect is not None:
+                        prepared, plan = await live_prospect.respond(prepared)
+                        observation = prepared.pending.observation
+                    else:
+                        observation = await self._analyzer.analyze(text, prepared.analysis_context)
+                        prepared = apply_observation(prepared, observation)
+                        plan = await self._prospect.respond(prepared.pending.prospect_context)
                     plan = observe_prospect(plan, prepared.version, observation)
             delivered = True
             if deliver is not None and plan.text:

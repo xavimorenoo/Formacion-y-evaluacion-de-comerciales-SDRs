@@ -12,11 +12,6 @@ x-voice-process: &voice-process
 
 x-voice-adapter: &voice-adapter
   PEIN_PROVIDER_CA_FILE: /run/pein-voice/ca.pem
-  PEIN_LLM_PROVIDER: compatible
-  PEIN_LLM_BASE_URL: https://voice-provider:8443/v1
-  PEIN_LLM_MODEL: qwen3-1.7b-q8
-  PEIN_LLM_API_KEY: ''
-  PEIN_LLM_CONCURRENCY: '1'
   PEIN_STT_PROVIDER: compatible
   PEIN_STT_BASE_URL: https://voice-provider:8443/v1
   PEIN_STT_MODEL: whisper-base
@@ -44,6 +39,8 @@ services:
     networks: [private, egress, voice]
     environment:
       <<: *voice-adapter
+      PEIN_VOICE_EMBEDDINGS_BASE_URL: https://voice-provider:8443/v1
+      PEIN_VOICE_EMBEDDINGS_MODEL: multilingual-e5-small
       PEIN_REALTIME_VOICE_ORGANIZATIONS: ${PEIN_REALTIME_VOICE_ORGANIZATIONS:-[]}
     volumes: [*voice-ca]
 
@@ -64,7 +61,13 @@ services:
         PEIN_BUILD_SHA: ${PEIN_CODE_SHA}
     user: nginx
     entrypoint: [nginx, '-g', 'daemon off;']
-    depends_on: [voice-llama, voice-whisper, voice-piper]
+    depends_on:
+      voice-vllm:
+        condition: service_healthy
+      voice-whisper:
+        condition: service_started
+      voice-piper:
+        condition: service_started
     mem_limit: 64m
     cpus: 0.25
     volumes:
@@ -89,16 +92,57 @@ services:
         read_only: true
         bind: {create_host_path: false}
 
-  voice-llama:
+  voice-vllm:
     <<: *voice-process
-    image: ghcr.io/ggml-org/llama.cpp:server@sha256:fd349ea1bebb5b2eb1e31987260d955261d6c9f2d72bf7768d7922e76f0dcb1a
-    command: ['--host', '0.0.0.0', '--port', '8080', '--model', '/models/Qwen3-1.7B-Q8_0.gguf', '--alias', 'qwen3-1.7b-q8', '--parallel', '1', '--threads', '3', '--ctx-size', '8192', '--reasoning', 'off', '--no-webui']
+    image: vllm/vllm-openai-cpu@sha256:5af55dea0e78377c16e1c54d328e6a39134d62ea6c88374fd6bebe2918977a35
+    # Native kernels compile into this bounded, ephemeral directory at startup.
+    tmpfs: ['/tmp:rw,exec,nosuid,nodev,size=640m']
+    command:
+      - /models/multilingual-e5-small
+      - --host
+      - 0.0.0.0
+      - --port
+      - '8080'
+      - --served-model-name
+      - multilingual-e5-small
+      - --runner
+      - pooling
+      - --dtype
+      - float32
+      - --load-format
+      - safetensors
+      - --max-model-len
+      - '512'
+      - --max-num-seqs
+      - '4'
+      - --enforce-eager
+      - --disable-log-requests
+      - --disable-uvicorn-access-log
+    environment:
+      HOME: /tmp
+      HF_HOME: /tmp/hf-cache
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
+      VLLM_NO_USAGE_STATS: '1'
+      VLLM_CPU_OMP_THREADS_BIND: nobind
+      VLLM_CACHE_ROOT: /tmp/vllm-cache
+      TRITON_CACHE_DIR: /tmp/triton
+      TORCHINDUCTOR_CACHE_DIR: /tmp/inductor
+      OMP_NUM_THREADS: '3'
+      OPENBLAS_NUM_THREADS: '1'
+    shm_size: 1g
     mem_limit: 4g
     cpus: 3
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      start_period: 90s
+      retries: 12
     volumes:
       - type: bind
-        source: ../../.cache/hp-voice/models/Qwen3-1.7B-Q8_0.gguf
-        target: /models/Qwen3-1.7B-Q8_0.gguf
+        source: ../../.cache/hp-voice/models/multilingual-e5-small
+        target: /models/multilingual-e5-small
         read_only: true
         bind: {create_host_path: false}
 
@@ -106,13 +150,13 @@ services:
     <<: *voice-process
     image: ghcr.io/ggml-org/whisper.cpp:main@sha256:3035ceb84e41a5b80466faeb92fc154d3ed2325ccb6b17d1369bf5afbbe68597
     entrypoint: [whisper-server]
-    command: ['--host', '0.0.0.0', '--port', '8080', '--model', '/models/ggml-base.bin', '--language', 'es', '--threads', '2', '--convert', '--tmp-dir', '/tmp']
+    command: ['--host', '0.0.0.0', '--port', '8080', '--model', '/models/ggml-base-q5_1.bin', '--language', 'es', '--threads', '2', '--convert', '--tmp-dir', '/tmp', '--audio-ctx', '400', '--best-of', '1', '--beam-size', '1']
     mem_limit: 768m
     cpus: 2
     volumes:
       - type: bind
-        source: ../../.cache/hp-voice/models/ggml-base.bin
-        target: /models/ggml-base.bin
+        source: ../../.cache/hp-voice/models/ggml-base-q5_1.bin
+        target: /models/ggml-base-q5_1.bin
         read_only: true
         bind: {create_host_path: false}
 

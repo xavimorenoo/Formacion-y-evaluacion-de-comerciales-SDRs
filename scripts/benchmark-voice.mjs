@@ -86,7 +86,7 @@ const services = [
   "worker",
   "voice-provider",
   "voice-whisper",
-  "voice-llama",
+  "voice-vllm",
   "voice-piper",
 ];
 const containers = Object.fromEntries(

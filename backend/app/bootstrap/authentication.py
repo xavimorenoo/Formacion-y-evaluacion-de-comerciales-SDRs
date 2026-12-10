@@ -32,13 +32,14 @@ from app.scenarios.application.generation import (
     ScenarioGenerationPort,
     ScenarioGenerationWorkflow,
 )
-from app.scenarios.domain.models import utc_now
+from app.scenarios.domain.models import ScenarioVersion, utc_now
 from app.scenarios.infrastructure.repository import SqlScenarios
 from app.shared.errors import AuthenticationRequired, DependencyUnavailable
 from app.shared.http.session import RequestServices, SessionDependency
 from app.shared.persistence.database import Database
 from app.shared.security.rate_limits import RateGuard
 from app.simulations.application.conversation_analyzer import HybridConversationAnalyzer
+from app.simulations.application.live_prospect import PreparedVoiceProspect
 from app.simulations.application.ports import ConversationAnalyzer, ProspectAgent
 from app.simulations.application.service import SimulationExperience, SimulationRunner
 from app.simulations.application.turn_workflow import (
@@ -203,6 +204,7 @@ class SessionAccess:
         text: str,
         capture_id: UUID,
         deliver: VoiceDelivery,
+        prospect: PreparedVoiceProspect,
     ) -> None:
         @asynccontextmanager
         async def transaction() -> AsyncIterator[TurnSession]:
@@ -220,7 +222,17 @@ class SessionAccess:
             utc_now,
             capture_id,
             deliver=deliver,
+            live_prospect=prospect,
         )
+
+    async def live_voice_version(
+        self, token: str, organization_id: UUID, simulation_id: UUID
+    ) -> ScenarioVersion:
+        identity = await self.verify(token)
+        async with self._turn_transaction(identity, regular_practice=True) as session:
+            return await session.runner.live_voice_version(
+                session.actor, organization_id, simulation_id
+            )
 
     async def end_live_voice(
         self, token: str, organization_id: UUID, simulation_id: UUID, expected_revision: int

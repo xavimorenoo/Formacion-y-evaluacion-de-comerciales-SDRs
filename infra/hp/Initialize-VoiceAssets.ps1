@@ -77,16 +77,22 @@ if ($CertificatesOnly) { return }
 $models = Join-Path $private 'models'
 New-Item -ItemType Directory -Path $models -Force | Out-Null
 $voiceSource = 'https://huggingface.co/rhasspy/piper-voices/resolve/b9110752e0ab85cfcf6fc4606b9a08df4c5c1c25/es/es_ES/davefx/medium'
+$embeddingSource = 'https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3'
+$embeddingHashes = [ordered]@{
+    'config.json' = '69137736cab8b8903a07fe8afaafdda25aac55415a12a55d1bffa9f581abf959'
+    'model.safetensors' = '1a55775f53449dac10a2bcbc312469fac40b96d53198c407081a831f81c98477'
+    'modules.json' = 'c6e29747481e8b5dd2b58401966aeac910de39092f90cda9a704b1545f902b04'
+    'sentence_bert_config.json' = '948201d8329907aae938fa62f9ceeed53f5694dacc2b87b9f3b78b37ee986529'
+    'special_tokens_map.json' = 'd05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7'
+    'tokenizer.json' = '0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39'
+    'tokenizer_config.json' = 'a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b'
+    '1_Pooling/config.json' = '987f7a67a38fa564c849bb5d277c52ab9088a84368fc0be31a354125aebb12a0'
+}
 $artifacts = @(
     @{
-        Name = 'ggml-base.bin'
-        Url = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin'
-        Hash = '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe'
-    }
-    @{
-        Name = 'Qwen3-1.7B-Q8_0.gguf'
-        Url = 'https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/90862c4b9d2787eaed51d12237eafdfe7c5f6077/Qwen3-1.7B-Q8_0.gguf'
-        Hash = '061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a'
+        Name = 'ggml-base-q5_1.bin'
+        Url = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin'
+        Hash = '422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898'
     }
     @{
         Name = 'es_ES-davefx-medium.onnx'
@@ -99,6 +105,13 @@ $artifacts = @(
         Hash = '7d82d069eccca0f87963bd23c33166fe1ef6d24a6b231543931bfe692397f256'
     }
 )
+$artifacts += foreach ($entry in $embeddingHashes.GetEnumerator()) {
+    @{
+        Name = "multilingual-e5-small/$($entry.Key)"
+        Url = "$embeddingSource/$($entry.Key)"
+        Hash = $entry.Value
+    }
+}
 
 foreach ($artifact in $artifacts) {
     $target = Join-Path $models $artifact.Name
@@ -108,7 +121,8 @@ foreach ($artifact in $artifacts) {
         }
         continue
     }
-    $partial = Join-Path $models ($artifact.Name + '.' + [Guid]::NewGuid().ToString('N') + '.part')
+    New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+    $partial = $target + '.' + [Guid]::NewGuid().ToString('N') + '.part'
     try {
         & curl.exe -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 3600 --retry 2 --output $partial $artifact.Url
         if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -ne $artifact.Hash) {

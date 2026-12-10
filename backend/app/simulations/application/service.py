@@ -9,7 +9,7 @@ from app.coaching.domain.models import CoachIntervention, CoachMode
 from app.organizations.application.organizations import OrganizationAccess
 from app.organizations.application.ports import OrganizationRepository
 from app.organizations.domain.models import OrganizationContext
-from app.organizations.domain.roles import Permission
+from app.organizations.domain.roles import Permission, Role
 from app.scenarios.application.ports import ScenarioRepository
 from app.scenarios.domain.models import DifficultySettings, PublicBrief, ScenarioVersion
 from app.shared.errors import AccessDenied, Conflict, DependencyUnavailable, ResourceNotFound
@@ -483,6 +483,32 @@ class SimulationRunner:
         )
         await self.expire_due(actor, organization, simulation, now)
         return await self.experience(actor, organization, simulation)
+
+    async def live_voice_version(
+        self, actor: UUID, organization: UUID, simulation_id: UUID
+    ) -> ScenarioVersion:
+        context = await self._access.authorize(actor, organization, Permission.SIMULATION_PRACTICE)
+        await self._scenarios.set_context(context)
+        await self._simulations.set_context(context)
+        simulation = await self._simulations.get(organization, simulation_id)
+        member = await self._organizations.own_membership(actor, organization)
+        if (
+            simulation is None
+            or member is None
+            or not member.active
+            or member.id != simulation.participant_membership_id
+            or Role.CANDIDATE in member.roles
+        ):
+            raise ResourceNotFound("La práctica no está disponible.")
+        if (
+            simulation.status is not SimulationStatus.RUNNING
+            or simulation.coach_mode is not CoachMode.OFF
+        ):
+            raise Conflict("La práctica no está disponible para voz en directo.")
+        version = await self._scenarios.get_version(organization, simulation.scenario_version_id)
+        if version is None:
+            raise ResourceNotFound("La versión sellada no está disponible.")
+        return version
 
     async def experience(
         self,
