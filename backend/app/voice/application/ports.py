@@ -4,8 +4,12 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from app.simulations.application.service import SimulationExperience
-from app.simulations.domain.models import TurnLease
+from app.simulations.application.service import (
+    ConfirmedVoiceContext,
+    LiveVoiceHandoff,
+    SimulationExperience,
+)
+from app.simulations.domain.models import Simulation, TurnLease
 from app.voice.domain.models import AudioCapture, SynthesizedSpeech, Transcription, VoiceSegment
 from app.voice.domain.timings import TurnAudioTiming
 
@@ -28,7 +32,31 @@ class VoiceCallAccess(Protocol):
         now: datetime,
         seconds: float,
     ) -> TurnLease: ...
+    async def begin_live_wait(
+        self,
+        actor: UUID,
+        organization: UUID,
+        simulation: UUID,
+        revision: int,
+        now: datetime,
+        seconds: float,
+    ) -> tuple[Simulation, TurnLease | None]: ...
+    async def finish_live_wait(
+        self,
+        actor: UUID,
+        lease: TurnLease,
+        now: datetime,
+        confirmed: ConfirmedVoiceContext | None,
+    ) -> LiveVoiceHandoff: ...
     async def end_wait(self, actor: UUID, lease: TurnLease, now: datetime) -> None: ...
+    async def live_state(
+        self,
+        actor: UUID,
+        organization: UUID,
+        simulation: UUID,
+        *,
+        expire_at: datetime | None = None,
+    ) -> Simulation: ...
     async def experience(
         self, actor: UUID, organization: UUID, simulation: UUID, *, require_input: bool
     ) -> SimulationExperience: ...

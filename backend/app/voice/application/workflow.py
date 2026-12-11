@@ -2,12 +2,13 @@
 
 import asyncio
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID, uuid4
 
+from app.coaching.domain.models import CoachMode
 from app.organizations.application.ports import OrganizationRepository
 from app.shared.errors import (
     AccessDenied,
@@ -17,15 +18,26 @@ from app.shared.errors import (
     RateLimitExceeded,
     ResourceNotFound,
 )
-from app.simulations.application.service import SimulationExperience
-from app.simulations.domain.models import SimulationStatus, SimulationTurn, Speaker
+from app.simulations.application.service import (
+    ConfirmedVoiceContext,
+    LiveVoiceHandoff,
+    SimulationExperience,
+)
+from app.simulations.application.turn_workflow import TurnSession
+from app.simulations.domain.models import (
+    Simulation,
+    SimulationStatus,
+    SimulationTurn,
+    Speaker,
+    TurnLease,
+)
 from app.voice.application.ports import (
     SpeechToTextPort,
     TextToSpeechPort,
     VoiceCallAccess,
     VoiceRepository,
 )
-from app.voice.domain.models import AudioCapture, SynthesizedSpeech, VoiceSegment
+from app.voice.domain.models import AudioCapture, SynthesizedSpeech, Transcription, VoiceSegment
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +46,7 @@ class VoiceSession:
     calls: VoiceCallAccess
     segments: VoiceRepository
     organizations: OrganizationRepository
+    turns: TurnSession | None = None
 
 
 class VoiceWorkflow:
@@ -41,6 +54,16 @@ class VoiceWorkflow:
         self, stt: SpeechToTextPort, tts: TextToSpeechPort, timeout_seconds: float = 25
     ) -> None:
         self._stt, self._tts, self._timeout = stt, tts, timeout_seconds
+
+    async def synthesize_preview(self, validated_text: str) -> SynthesizedSpeech:
+        """Speak a validated, uncommitted reply while its turn reservation is held."""
+        try:
+            async with asyncio.timeout(self._timeout):
+                return await self._tts.synthesize(validated_text)
+        except TimeoutError as error:
+            raise DependencyUnavailable(
+                "La respuesta de voz ha tardado demasiado. Continúa por texto."
+            ) from error
 
     @asynccontextmanager
     async def _wait(
@@ -63,20 +86,27 @@ class VoiceWorkflow:
         try:
             yield
         finally:
-            try:
-                async with transaction() as session:
-                    await session.calls.end_wait(session.actor, lease, clock())
-            except (
-                AccessDenied,
-                AuthenticationRequired,
-                Conflict,
-                DependencyUnavailable,
-                ResourceNotFound,
-                RateLimitExceeded,
-            ):
-                # Revoked access cannot release a pause. Its existing durable TTL bounds it;
-                # the next authorized operation recovers it, as with prospect-turn waits.
-                pass
+            await self._release_wait(transaction, lease, clock)
+
+    @staticmethod
+    async def _release_wait(
+        transaction: Callable[[], AbstractAsyncContextManager[VoiceSession]],
+        lease: TurnLease,
+        clock: Callable[[], datetime],
+    ) -> None:
+        try:
+            async with transaction() as session:
+                await session.calls.end_wait(session.actor, lease, clock())
+        except (
+            AccessDenied,
+            AuthenticationRequired,
+            Conflict,
+            DependencyUnavailable,
+            ResourceNotFound,
+            RateLimitExceeded,
+        ):
+            # Revoked access leaves the pause bounded by its durable expiry.
+            pass
 
     async def can_capture(
         self,
@@ -89,9 +119,8 @@ class VoiceWorkflow:
             current = await session.calls.experience(
                 session.actor, organization, simulation, require_input=True
             )
-            _require_capture(current, revision)
-            if await session.segments.count_captures(organization, simulation) >= 100:
-                raise Conflict("Has alcanzado el límite de grabaciones. Continúa por texto.")
+            _require_capture(current.replay.simulation, revision)
+            await _require_capacity(session, organization, simulation)
             return current
 
     async def transcribe(
@@ -106,51 +135,119 @@ class VoiceWorkflow:
         initial = await self.can_capture(transaction, organization, simulation, revision)
         started = time.monotonic()
         async with self._wait(transaction, organization, simulation, revision, clock):
-            try:
-                async with asyncio.timeout(self._timeout):
-                    result = await self._stt.transcribe(audio)
-            except TimeoutError as error:
-                raise DependencyUnavailable(
-                    "La transcripción ha agotado su tiempo. Continúa por texto."
-                ) from error
+            result = await self._transcribe_audio(audio)
         async with transaction() as session:
+            # Authorize before acquiring the org lock without locking the simulation first.
             await session.calls.experience(
-                session.actor, organization, simulation, require_input=True
+                session.actor, organization, simulation, require_input=False
             )
             await session.organizations.lock_organization(organization)
             current = await session.calls.experience(
                 session.actor, organization, simulation, require_input=True
             )
-            _require_capture(current, revision)
-            if (
-                current.replay.simulation.active_branch_id
-                != initial.replay.simulation.active_branch_id
-            ):
-                raise Conflict("La llamada ha cambiado de rama. Vuelve a grabar.")
-            if await session.segments.count_captures(organization, simulation) >= 100:
-                raise Conflict("Has alcanzado el límite de grabaciones. Continúa por texto.")
-            branch = current.replay.simulation.active_branch_id
-            assert branch is not None
-            segment = VoiceSegment(
-                uuid4(),
-                organization,
-                simulation,
-                branch,
-                "SDR",
-                result.text.strip(),
-                result.provider,
-                result.model,
-                audio.mime_type,
-                len(audio.content),
-                audio.duration_ms,
-                result.duration_ms,
-                result.confidence,
-                int((time.monotonic() - started) * 1000),
-                clock(),
+            return await self._save_capture(
+                session,
+                initial.replay.simulation,
+                current.replay.simulation,
                 revision,
+                audio,
+                result,
+                started,
+                clock(),
             )
-            await session.segments.add(segment)
-            return segment
+
+    async def capture_live[T](
+        self,
+        transaction: Callable[[], AbstractAsyncContextManager[VoiceSession]],
+        organization: UUID,
+        simulation: UUID,
+        revision: int,
+        audio: AudioCapture,
+        clock: Callable[[], datetime],
+        prepare: Callable[[VoiceSession, VoiceSegment, LiveVoiceHandoff], Awaitable[T]],
+        confirmed: ConfirmedVoiceContext | None = None,
+    ) -> tuple[VoiceSegment, T]:
+        """Atomically replace the capture pause with a confirmed capture and pending turn."""
+        started = time.monotonic()
+        async with transaction() as session:
+            initial, lease = await session.calls.begin_live_wait(
+                session.actor, organization, simulation, revision, clock(), self._timeout + 5
+            )
+            if lease is not None:
+                _require_capture(initial, revision)
+                await _require_capacity(session, organization, simulation)
+        if lease is None:
+            # Closing the expired call must commit before denying its next capture.
+            if initial.coach_mode is not CoachMode.OFF:
+                raise Conflict("Desactiva el coach para usar la voz en directo.")
+            raise Conflict("La práctica ya no está activa.")
+
+        committed = False
+        try:
+            result = await self._transcribe_audio(audio)
+            saved: tuple[VoiceSegment, T] | None = None
+            async with transaction() as session:
+                handoff = await session.calls.finish_live_wait(
+                    session.actor, lease, clock(), confirmed
+                )
+                current = handoff.simulation
+                if current.status is SimulationStatus.RUNNING:
+                    captured = await self._save_capture(
+                        session, initial, current, revision, audio, result, started, clock()
+                    )
+                    saved = captured, await prepare(session, captured, handoff)
+            committed = True
+            if saved is None:
+                raise Conflict("La práctica ya no está activa.")
+            return saved
+        finally:
+            if not committed:
+                await self._release_wait(transaction, lease, clock)
+
+    async def _transcribe_audio(self, audio: AudioCapture) -> Transcription:
+        try:
+            async with asyncio.timeout(self._timeout):
+                return await self._stt.transcribe(audio)
+        except TimeoutError as error:
+            raise DependencyUnavailable(
+                "La transcripción ha agotado su tiempo. Continúa por texto."
+            ) from error
+
+    @staticmethod
+    async def _save_capture(
+        session: VoiceSession,
+        initial: Simulation,
+        current: Simulation,
+        revision: int,
+        audio: AudioCapture,
+        result: Transcription,
+        started: float,
+        now: datetime,
+    ) -> VoiceSegment:
+        _require_capture(current, revision)
+        if current.active_branch_id != initial.active_branch_id:
+            raise Conflict("La llamada ha cambiado de rama. Vuelve a grabar.")
+        await _require_capacity(session, current.organization_id, current.id)
+        segment = VoiceSegment(
+            uuid4(),
+            current.organization_id,
+            current.id,
+            current.active_branch_id,
+            "SDR",
+            result.text.strip(),
+            result.provider,
+            result.model,
+            audio.mime_type,
+            len(audio.content),
+            audio.duration_ms,
+            result.duration_ms,
+            result.confidence,
+            int((time.monotonic() - started) * 1000),
+            now,
+            revision,
+        )
+        await session.segments.add(segment)
+        return segment
 
     async def synthesize(
         self,
@@ -216,8 +313,12 @@ class VoiceWorkflow:
         return audio
 
 
-def _require_capture(current: SimulationExperience, revision: int) -> None:
-    simulation = current.replay.simulation
+async def _require_capacity(session: VoiceSession, organization: UUID, simulation: UUID) -> None:
+    if await session.segments.count_captures(organization, simulation) >= 100:
+        raise Conflict("Has alcanzado el límite de grabaciones. Continúa por texto.")
+
+
+def _require_capture(simulation: Simulation, revision: int) -> None:
     if (
         simulation.status is not SimulationStatus.RUNNING
         or simulation.coach_intervention_id is not None

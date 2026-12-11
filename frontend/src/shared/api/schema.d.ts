@@ -1610,6 +1610,7 @@ export interface components {
       | 'SimulationStarted'
       | 'UserTurnReceived'
       | 'ProspectTurnGenerated'
+      | 'ProspectPlaybackInterrupted'
       | 'FactUnlocked'
       | 'FactDiscovered'
       | 'FactVolunteered'
@@ -3216,6 +3217,11 @@ export interface components {
        * @default false
        */
       audio_retained: boolean;
+      /**
+       * Realtime Enabled
+       * @default false
+       */
+      realtime_enabled: boolean;
     };
     /** VoiceStatistics */
     VoiceStatistics: {

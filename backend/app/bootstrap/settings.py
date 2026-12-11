@@ -1,8 +1,10 @@
 """Environment configuration at the application boundary."""
 
+import ssl
 from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import jwt
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -53,6 +55,7 @@ class Settings(BaseSettings):
     stt_base_url: str | None = None
     tts_base_url: str | None = None
     stt_model: str | None = Field(default=None, min_length=1, max_length=200)
+    stt_whisper_pcm_fast_path: bool = False
     tts_model: str | None = Field(default=None, min_length=1, max_length=200)
     stt_api_key: SecretStr | None = None
     tts_api_key: SecretStr | None = None
@@ -61,6 +64,17 @@ class Settings(BaseSettings):
     )
     voice_timeout_seconds: float = Field(default=20, ge=1, le=25)
     voice_concurrency: int = Field(default=4, ge=1, le=16)
+    realtime_voice_organizations: tuple[UUID, ...] = ()
+    voice_embeddings_base_url: str | None = None
+    voice_embeddings_model: str | None = Field(default=None, min_length=1, max_length=200)
+    provider_ca_file: Path | None = None
+
+    def provider_tls(self) -> ssl.SSLContext | bool:
+        if self.provider_ca_file is None:
+            return True
+        context = ssl.create_default_context()
+        context.load_verify_locations(cafile=str(self.provider_ca_file))
+        return context
 
     @field_validator(
         "llm_base_url",
@@ -72,13 +86,15 @@ class Settings(BaseSettings):
         "tts_model",
         "stt_api_key",
         "tts_api_key",
+        "voice_embeddings_base_url",
+        "voice_embeddings_model",
         mode="before",
     )
     @classmethod
     def empty_optional_llm_value(cls, value: object) -> object:
         return None if value == "" else value
 
-    @field_validator("llm_base_url", "stt_base_url", "tts_base_url")
+    @field_validator("llm_base_url", "stt_base_url", "tts_base_url", "voice_embeddings_base_url")
     @classmethod
     def validate_llm_url(cls, value: str | None) -> str | None:
         if value is None:
@@ -121,6 +137,10 @@ class Settings(BaseSettings):
             not self.tts_base_url or not self.tts_model or not self.tts_model.strip()
         ):
             raise ValueError("Compatible TTS requires an explicit base URL and model")
+        if bool(self.voice_embeddings_base_url) != bool(
+            self.voice_embeddings_model and self.voice_embeddings_model.strip()
+        ):
+            raise ValueError("Live voice embeddings require an explicit base URL and model")
         return self
 
     @field_validator("supabase_publishable_key")

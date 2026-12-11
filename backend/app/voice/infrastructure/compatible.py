@@ -64,8 +64,11 @@ class CompatibleSpeechTransport:
 
 
 class CompatibleSpeechToTextAdapter:
-    def __init__(self, transport: CompatibleSpeechTransport) -> None:
+    def __init__(
+        self, transport: CompatibleSpeechTransport, *, whisper_pcm_fast_path: bool = False
+    ) -> None:
         self._transport = transport
+        self._whisper_pcm_fast_path = whisper_pcm_fast_path
 
     async def transcribe(self, audio: AudioCapture) -> Transcription:
         extension = {
@@ -74,15 +77,31 @@ class CompatibleSpeechToTextAdapter:
             "audio/mp4": "mp4",
             "audio/wav": "wav",
         }[audio.mime_type]
+        data = {
+            "model": self._transport.model,
+            "language": "es",
+            "response_format": "verbose_json",
+        }
+        path = "transcriptions"
+        if self._whisper_pcm_fast_path and audio.mime_type == "audio/wav":
+            try:
+                duration = wav_duration(audio.content, require_mono_16k=True)
+            except InvalidInput:
+                pass  # The conversion endpoint still handles other WAV variants.
+            else:
+                path = "transcriptions/pcm"
+                # Whisper's encoder uses 20 ms frames. Keep padding around the speech.
+                frames = (duration + 1280 + 19) // 20
+                data["audio_ctx"] = str(max(224, min(1500, ((frames + 31) // 32) * 32)))
+                # Keep segment timestamps to prevent looping decodes on short utterances.
+                data["token_timestamps"] = "false"
+                # The pilot fixes the language and does not use language scores.
+                data["no_language_probabilities"] = "true"
         raw = await self._transport.request(
-            "transcriptions",
+            path,
             256 * 1024,
             files={"file": (f"capture.{extension}", audio.content, audio.mime_type)},
-            data={
-                "model": self._transport.model,
-                "language": "es",
-                "response_format": "verbose_json",
-            },
+            data=data,
         )
         try:
             value = json.loads(raw, parse_constant=_reject_constant, object_pairs_hook=_unique_keys)

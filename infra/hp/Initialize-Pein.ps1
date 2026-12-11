@@ -1,12 +1,13 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$PublicOrigin,
-    [ValidateRange(1024,65535)][int]$HttpPort = 8089
+    [ValidateRange(1024,65535)][int]$HttpPort = 8089,
+    [switch]$VoicePilot
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $peinRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$peinPrivate = Join-Path $peinRoot '.cache/hp'
+$peinPrivate = Join-Path $peinRoot $(if ($VoicePilot) { '.cache/hp-voice' } else { '.cache/hp' })
 $peinEnvironment = Join-Path $peinPrivate '.env.hp'
 if (Test-Path -LiteralPath $peinEnvironment) {
     throw 'El entorno HP ya existe. Se conserva: no regenerar secretos de una base existente.'
@@ -16,6 +17,12 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
 }
 . (Join-Path $PSScriptRoot 'Pein.ps1')
 if (-not (Test-PeinOrigin $PublicOrigin)) { throw 'Indica el origen HTTPS de Tailscale Serve, sin ruta ni credenciales.' }
+if ($VoicePilot) {
+    if (-not $PSBoundParameters.ContainsKey('HttpPort')) { $HttpPort = 8090 }
+    if (([Uri]$PublicOrigin).Port -eq 443 -or $HttpPort -eq 8089) {
+        throw 'Usa un puerto HTTPS y un puerto local distintos de los habituales de la instancia HP.'
+    }
+}
 
 function New-PeinSecret {
     $buffer = New-Object byte[] 32
@@ -52,14 +59,22 @@ $peinSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 & icacls.exe $peinPrivate /inheritance:r /grant:r "*${peinSid}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'No se pudieron restringir los permisos del directorio privado.' }
 
-$peinSmtpHost = Read-Host 'Servidor SMTP real (nombre DNS, sin https://)'
-if ($peinSmtpHost -notmatch '^[a-zA-Z0-9.-]+$') { throw 'Host SMTP no valido.' }
-$peinSmtpPort = Read-Host 'Puerto SMTP (habitualmente 587)'
-if ($peinSmtpPort -notmatch '^\d+$' -or [int]$peinSmtpPort -lt 1 -or [int]$peinSmtpPort -gt 65535) { throw 'Puerto SMTP no valido.' }
-$peinSmtpUser = Read-Host 'Usuario SMTP (vacio solo para relay autorizado sin autenticacion)'
-$peinSmtpFrom = Read-Host 'Direccion de remitente autorizada para Pein'
-if ($peinSmtpFrom -notmatch '^[^\s@]+@[^\s@]+\.[^\s@]+$') { throw 'Remitente no valido.' }
-$peinSmtpSecure = Read-Host 'Secreto SMTP (oculto; vacio solo para relay autorizado)' -AsSecureString
+if ($VoicePilot) {
+    $peinSmtpHost = '127.0.0.1'
+    $peinSmtpPort = '1'
+    $peinSmtpUser = ''
+    $peinSmtpFrom = 'pilot@example.test'
+    $peinSmtpSecure = New-Object Security.SecureString
+} else {
+    $peinSmtpHost = Read-Host 'Servidor SMTP real (nombre DNS, sin https://)'
+    if ($peinSmtpHost -notmatch '^[a-zA-Z0-9.-]+$') { throw 'Host SMTP no valido.' }
+    $peinSmtpPort = Read-Host 'Puerto SMTP (habitualmente 587)'
+    if ($peinSmtpPort -notmatch '^\d+$' -or [int]$peinSmtpPort -lt 1 -or [int]$peinSmtpPort -gt 65535) { throw 'Puerto SMTP no valido.' }
+    $peinSmtpUser = Read-Host 'Usuario SMTP (vacio solo para relay autorizado sin autenticacion)'
+    $peinSmtpFrom = Read-Host 'Direccion de remitente autorizada para Pein'
+    if ($peinSmtpFrom -notmatch '^[^\s@]+@[^\s@]+\.[^\s@]+$') { throw 'Remitente no valido.' }
+    $peinSmtpSecure = Read-Host 'Secreto SMTP (oculto; vacio solo para relay autorizado)' -AsSecureString
+}
 $peinPointer = [IntPtr]::Zero
 $peinValues = [ordered]@{}
 try {
@@ -92,10 +107,15 @@ try {
     $peinValues['PEIN_LLM_PROVIDER'] = 'fake'
     $peinValues['PEIN_STT_PROVIDER'] = 'fake'
     $peinValues['PEIN_TTS_PROVIDER'] = 'fake'
+    if ($VoicePilot) { $peinValues['PEIN_REALTIME_VOICE_ORGANIZATIONS'] = '[]' }
     $peinLines = @('# Private HP environment. Never print, commit, or copy from development.')
     $peinLines += @($peinValues.GetEnumerator() | ForEach-Object { $_.Key + '=' + (ConvertTo-PeinEnv ([string]$_.Value)) })
     [IO.File]::WriteAllText($peinEnvironment, (($peinLines -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
-    Write-Output 'Entorno HP creado con secretos nuevos, permisos restringidos y proveedores fake. No se ha arrancado ningun contenedor.'
+    if ($VoicePilot) {
+        Write-Output 'Entorno aislado de voz creado con secretos propios y piloto desactivado.'
+    } else {
+        Write-Output 'Entorno HP creado con secretos nuevos, permisos restringidos y proveedores fake. No se ha arrancado ningun contenedor.'
+    }
 } finally {
     if ($peinPointer -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($peinPointer) }
     $peinSmtpPassword = $null

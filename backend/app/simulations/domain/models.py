@@ -102,6 +102,7 @@ class EventType(StrEnum):
     SIMULATION_STARTED = "SimulationStarted"
     USER_TURN_RECEIVED = "UserTurnReceived"
     PROSPECT_TURN_GENERATED = "ProspectTurnGenerated"
+    PROSPECT_PLAYBACK_INTERRUPTED = "ProspectPlaybackInterrupted"
     FACT_UNLOCKED = "FactUnlocked"
     FACT_DISCOVERED = "FactDiscovered"
     FACT_VOLUNTEERED = "FactVolunteered"

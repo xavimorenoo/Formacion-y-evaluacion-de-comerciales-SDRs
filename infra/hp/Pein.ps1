@@ -1,5 +1,5 @@
 # Dot-source from the repository root: . .\infra\hp\Pein.ps1
-param([ValidateSet('pein-hp','pein-hp-recovery')][string]$ProjectName = 'pein-hp')
+param([ValidateSet('pein-hp','pein-hp-recovery','pein-hp-voice')][string]$ProjectName = 'pein-hp')
 $script:PeinRepository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $script:PeinProject = $ProjectName
 
@@ -13,14 +13,17 @@ function Test-PeinOrigin([string]$Origin) {
 
 function Pein {
     $peinCommand = @($args)
-    $peinEnvironment = Join-Path $script:PeinRepository '.cache/hp/.env.hp'
+    $peinPilot = $script:PeinProject -eq 'pein-hp-voice'
+    $peinEnvironment = Join-Path $script:PeinRepository $(if ($peinPilot) { '.cache/hp-voice/.env.hp' } else { '.cache/hp/.env.hp' })
     if (-not (Test-Path -LiteralPath $peinEnvironment)) { throw 'Inicializa el entorno privado del HP primero.' }
     $peinSha = (& git -C $script:PeinRepository rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $peinSha -notmatch '^[a-f0-9]{40}$') { throw 'No se pudo verificar el commit local.' }
     $peinPrevious = $env:PEIN_CODE_SHA
     try {
         $env:PEIN_CODE_SHA = $peinSha
-        & docker compose --project-name $script:PeinProject --env-file $peinEnvironment -f (Join-Path $script:PeinRepository 'infra/hp/compose.yaml') @peinCommand
+        $compose = @('--project-name', $script:PeinProject, '--env-file', $peinEnvironment, '-f', (Join-Path $script:PeinRepository 'infra/hp/compose.yaml'))
+        if ($peinPilot) { $compose += @('-f', (Join-Path $script:PeinRepository 'infra/hp/compose.voice.yaml')) }
+        & docker compose @compose @peinCommand
         if ($LASTEXITCODE -ne 0) { throw 'Docker Compose de Pein ha fallado. Detener este paso y revisar el estado.' }
     } finally { $env:PEIN_CODE_SHA = $peinPrevious }
 }

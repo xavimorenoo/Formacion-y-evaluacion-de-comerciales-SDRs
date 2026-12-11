@@ -227,6 +227,7 @@ class SqlOrganizations:
     async def lock_organization(self, organization_id: UUID) -> None:
         # Same lock for assignments and membership changes; managers need no UPDATE
         # permission on organization rows to participate in this serialization.
+        # FOR NO KEY UPDATE permits foreign-key checks from simulation audit writes.
         await self._session.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:organization_id, 0))"),
             {"organization_id": str(organization_id)},
@@ -237,7 +238,7 @@ class SqlOrganizations:
                 organizations.c.id == organization_id,
                 organizations.c.active,
             )
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
 
     async def admin_count(self, organization_id: UUID) -> int:
