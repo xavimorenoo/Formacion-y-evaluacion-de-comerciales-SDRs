@@ -86,6 +86,7 @@ const services = [
   "worker",
   "voice-provider",
   "voice-whisper",
+  "voice-whisper-pcm",
   "voice-vllm",
   "voice-piper",
 ];
@@ -229,18 +230,14 @@ async function benchmarkInBrowser({ token, audioFiles, organization, simulation,
 
     for (const pcm of fixtures) {
       stage = "capture";
-      const started = performance.now();
-      for (let offset = 0; offset < pcm.byteLength; offset += 1280) {
-        const end = Math.min(offset + 1280, pcm.byteLength);
-        await delay(Math.max(0, started + (end / 32) - performance.now()));
-        socket.send(pcm.slice(offset, end));
-      }
+      await delay(pcm.byteLength / 32);
       const endOfSpeech = performance.now();
-      // The app confirms 560 ms of silence before submitting an utterance.
-      for (let frame = 1; frame <= 14; frame += 1) {
-        await delay(Math.max(0, endOfSpeech + frame * 40 - performance.now()));
-        socket.send(new ArrayBuffer(1280));
+      // These sustained, clean synthetic phrases use the short pause window.
+      await delay(320);
+      for (let offset = 0; offset < pcm.byteLength; offset += 1280) {
+        socket.send(pcm.slice(offset, offset + 1280));
       }
+      socket.send(new ArrayBuffer(2560)); // Retain 80 ms of trailing silence in the capture.
       const id = crypto.randomUUID();
       command({ type: "turn", command_id: id, expected_revision: revision });
       stage = "reply";

@@ -3,7 +3,7 @@ from uuid import UUID
 
 from app.organizations.application.ports import OrganizationRepository
 from app.organizations.domain.authorization import AuthorizationPolicy
-from app.organizations.domain.models import Organization, OrganizationContext
+from app.organizations.domain.models import Membership, Organization, OrganizationContext
 from app.organizations.domain.roles import Permission
 from app.shared.errors import InvalidInput, ResourceNotFound
 
@@ -16,13 +16,19 @@ class OrganizationAccess:
     async def authorize(
         self, user_id: UUID, organization_id: UUID, permission: Permission
     ) -> OrganizationContext:
+        context, _ = await self.authorize_member(user_id, organization_id, permission)
+        return context
+
+    async def authorize_member(
+        self, user_id: UUID, organization_id: UUID, permission: Permission
+    ) -> tuple[OrganizationContext, Membership]:
         member = await self._repository.own_membership(user_id, organization_id)
         if member is None or not member.active:
             raise ResourceNotFound("La organización no está disponible.")
         context = self._policy.context(member)
         self._policy.require(context, permission)
         await self._repository.set_context(context)
-        return context
+        return context, member
 
 
 class CreateOrganization:

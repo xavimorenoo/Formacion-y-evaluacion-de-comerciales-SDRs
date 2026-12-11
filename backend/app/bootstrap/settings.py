@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     stt_base_url: str | None = None
     tts_base_url: str | None = None
     stt_model: str | None = Field(default=None, min_length=1, max_length=200)
+    stt_whisper_pcm_fast_path: bool = False
     tts_model: str | None = Field(default=None, min_length=1, max_length=200)
     stt_api_key: SecretStr | None = None
     tts_api_key: SecretStr | None = None

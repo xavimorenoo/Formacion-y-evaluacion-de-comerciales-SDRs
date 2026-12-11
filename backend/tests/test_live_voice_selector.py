@@ -101,6 +101,12 @@ async def test_voice_semantic_selection_only_speaks_engine_authorized_facts() ->
     assert all(text.startswith("passage: ") for text in model.calls[0])
     assert not any("180.000" in text for text in model.calls[0])
     assert not any("180.000" in text for text in voice.prewarm_phrases())
+    optional = voice.optional_prewarm_phrases()
+    assert (
+        "Entiendo. Según la información pública: La web indica que la certificación sigue vigente."
+        in optional
+    )
+    assert not any("caducó" in text or "180.000" in text for text in optional)
 
     _, unavailable = await voice.respond(_prepared(scenario, "¿Qué daño económico sufristeis?"))
     assert not unavailable.reveal_fact_keys

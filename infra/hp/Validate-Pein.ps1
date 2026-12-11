@@ -16,7 +16,7 @@ try {
     if (-not $peinConfig.networks.private.internal) { throw 'La red de datos debe ser interna.' }
     if ($ProjectName -eq 'pein-hp-voice') {
         if (-not $peinConfig.networks.voice.internal) { throw 'La red de inferencia debe ser interna.' }
-        foreach ($name in @('voice-provider','voice-vllm','voice-whisper','voice-piper')) {
+        foreach ($name in @('voice-provider','voice-vllm','voice-whisper','voice-whisper-pcm','voice-piper')) {
             $networks = @($peinConfig.services.$name.networks.PSObject.Properties.Name)
             if ($networks.Count -ne 1 -or $networks[0] -ne 'voice') {
                 throw 'Un servicio de inferencia comparte una red ajena al piloto.'

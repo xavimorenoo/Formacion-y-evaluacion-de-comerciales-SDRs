@@ -17,10 +17,13 @@ from app.simulations.application.prospect import (
 from app.simulations.application.service import PreparedTurn, apply_observation
 from app.simulations.domain.conversation_rules import analyze_rules, current_intent
 from app.simulations.domain.models import (
+    AvailableFact,
     EvidenceKind,
     PainSpeaker,
     ProspectAct,
+    ProspectContext,
     ProspectPlan,
+    ProspectState,
     QuestionKind,
     QuestionQuality,
     Speaker,
@@ -54,6 +57,8 @@ _REJECT = "Todavía no veo motivo para una reunión."
 _ACCEPT = "De acuerdo, reservemos una reunión."
 _GOODBYE = re.compile(r"\b(?:hasta luego|hasta pronto|me despido|cuelgo)\b", re.I)
 _MAX_TOPICS = 32
+_MAX_PREWARM_PUBLIC_FACTS = 2
+_MAX_PREWARM_FACT_LENGTH = 150
 _MIN_SIMILARITY = 0.72
 _MIN_MARGIN = 0.015
 
@@ -97,11 +102,35 @@ class PreparedVoiceProspect:
     prototypes: tuple[tuple[_Prototype, tuple[float, ...]], ...]
 
     def prewarm_phrases(self) -> tuple[str, ...]:
-        # Prepare common opening replies. Other clips are rendered on first use.
         return (
             self._identity_reply(),
             _INTENT_REPLIES["opener"],
             *_CLARIFICATIONS,
+        )
+
+    def optional_prewarm_phrases(self) -> tuple[str, ...]:
+        public = tuple(
+            AvailableFact(fact.id, fact.key, fact.name, fact.description, is_public=True)
+            for fact in self.version.facts
+            if fact.is_public
+            and fact.allowed_disclosure is AllowedDisclosure.PUBLIC
+            and len(fact.description) <= _MAX_PREWARM_FACT_LENGTH
+        )[:_MAX_PREWARM_PUBLIC_FACTS]
+        # This context authorizes public phrases for the call's audio cache only.
+        # A live reply still needs the actual turn's engine-approved context.
+        context = ProspectContext(
+            public_brief=self.version.public_brief,
+            persona=self.version.persona,
+            state=ProspectState(interest=0, trust=0, patience=0, irritation=0, engagement=0),
+            available_facts=public,
+            active_objections=(),
+            meeting_requested=False,
+            seed=0,
+        )
+        return (
+            *(_fact_reply(fact.key, context).text for fact in public),
+            _INTENT_REPLIES["pitch"],
+            _INTENT_REPLIES["acknowledgment"],
         )
 
     def _identity_reply(self) -> str:
@@ -197,14 +226,7 @@ class PreparedVoiceProspect:
             ),
         )
         if choices:
-            rendered = render_plan(
-                ProspectReplyPlan(
-                    act=ProspectAct.RESPOND,
-                    bridge=Bridge.ACKNOWLEDGE,
-                    facts=[FactSelection(key=choices[0], variant=0)],
-                ),
-                context,
-            )
+            rendered = _fact_reply(choices[0], context)
             if rendered.text != last_reply:
                 return rendered
         if proposal is not None and not proposal.fact:
@@ -218,6 +240,17 @@ class PreparedVoiceProspect:
             ):
                 return ProspectPlan(reply)
         return ProspectPlan(_CLARIFICATIONS[int(last_reply == _CLARIFICATIONS[0])])
+
+
+def _fact_reply(key: str, context: ProspectContext) -> ProspectPlan:
+    return render_plan(
+        ProspectReplyPlan(
+            act=ProspectAct.RESPOND,
+            bridge=Bridge.ACKNOWLEDGE,
+            facts=[FactSelection(key=key, variant=0)],
+        ),
+        context,
+    )
 
 
 def _with_topic(text: str, observation: TurnObservation, key: str) -> TurnObservation:

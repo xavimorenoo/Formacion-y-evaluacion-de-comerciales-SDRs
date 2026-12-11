@@ -57,6 +57,9 @@ class MemoryOrganizations:
     async def set_context(self, context: OrganizationContext) -> None:
         pass
 
+    async def lock_organization(self, organization_id: UUID) -> None:
+        pass
+
     async def audit(
         self, organization_id: UUID, actor_id: UUID, action: str, target_id: UUID
     ) -> None:

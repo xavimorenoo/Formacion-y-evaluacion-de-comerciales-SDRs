@@ -1,6 +1,6 @@
 """Composition of bearer verification and short authenticated transactions."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 from uuid import UUID
@@ -41,15 +41,22 @@ from app.shared.security.rate_limits import RateGuard
 from app.simulations.application.conversation_analyzer import HybridConversationAnalyzer
 from app.simulations.application.live_prospect import PreparedVoiceProspect
 from app.simulations.application.ports import ConversationAnalyzer, ProspectAgent
-from app.simulations.application.service import SimulationExperience, SimulationRunner
+from app.simulations.application.service import (
+    ConfirmedVoiceContext,
+    LiveVoiceHandoff,
+    PreparedTurn,
+    SimulationExperience,
+    SimulationRunner,
+)
 from app.simulations.application.turn_workflow import (
     SimulationTurnWorkflow,
     TurnSession,
-    VoiceDelivery,
 )
+from app.simulations.domain.models import SimulationReplay
 from app.simulations.infrastructure.fake_llm import FakeLLMAdapter
 from app.simulations.infrastructure.repository import SqlSimulations
-from app.voice.application.workflow import VoiceSession
+from app.voice.application.workflow import VoiceSession, VoiceWorkflow
+from app.voice.domain.models import AudioCapture, VoiceSegment
 from app.voice.infrastructure.access import RunnerVoiceAccess, VoiceTurnAttachment
 from app.voice.infrastructure.repository import SqlVoiceSegments
 
@@ -133,23 +140,26 @@ class SessionAccess:
         self, identity: VerifiedIdentity, *, regular_practice: bool = False
     ) -> AsyncIterator[TurnSession]:
         async with self.services(identity) as services:
-            runner = SimulationRunner(
-                services.simulations,
-                services.scenarios,
-                services.organizations,
-                services.analyzer,
-                services.prospect,
-                provider_mode=self._provider_mode,
-                coach_policy=services.coach_policy,
-                assessment_access=None if regular_practice else services.assessment_access,
-            )
-            yield TurnSession(
-                services.user.id,
-                runner,
-                VoiceTurnAttachment(services.voice, runner, services.user.id)
-                if services.voice
-                else None,
-            )
+            yield self._turn_session(services, regular_practice=regular_practice)
+
+    def _turn_session(self, services: RequestServices, *, regular_practice: bool) -> TurnSession:
+        runner = SimulationRunner(
+            services.simulations,
+            services.scenarios,
+            services.organizations,
+            services.analyzer,
+            services.prospect,
+            provider_mode=self._provider_mode,
+            coach_policy=services.coach_policy,
+            assessment_access=None if regular_practice else services.assessment_access,
+        )
+        return TurnSession(
+            services.user.id,
+            runner,
+            VoiceTurnAttachment(services.voice, runner, services.user.id)
+            if services.voice
+            else None,
+        )
 
     @asynccontextmanager
     async def voice_session(
@@ -159,18 +169,13 @@ class SessionAccess:
         identity = await self.verify(token)
         async with self.services(identity) as services:
             assert services.voice is not None
-            runner = SimulationRunner(
-                services.simulations,
-                services.scenarios,
-                services.organizations,
-                services.analyzer,
-                services.prospect,
-                provider_mode=self._provider_mode,
-                coach_policy=services.coach_policy,
-                assessment_access=None if regular_practice else services.assessment_access,
-            )
+            turns = self._turn_session(services, regular_practice=regular_practice)
             yield VoiceSession(
-                services.user.id, RunnerVoiceAccess(runner), services.voice, services.organizations
+                turns.actor,
+                RunnerVoiceAccess(turns.runner),
+                services.voice,
+                services.organizations,
+                turns,
             )
 
     async def take_turn(
@@ -201,28 +206,54 @@ class SessionAccess:
         simulation_id: UUID,
         command_id: UUID,
         expected_revision: int,
-        text: str,
-        capture_id: UUID,
-        deliver: VoiceDelivery,
+        audio: AudioCapture,
+        speech: VoiceWorkflow,
+        on_prepared: Callable[[], Awaitable[None]],
+        deliver: Callable[[UUID, str], Awaitable[bool]],
         prospect: PreparedVoiceProspect,
+        confirmed_replay: SimulationReplay,
     ) -> None:
+        confirmed_voice = ConfirmedVoiceContext(confirmed_replay, prospect.version)
+
         @asynccontextmanager
         async def transaction() -> AsyncIterator[TurnSession]:
             identity = await self.verify(token)
             async with self._turn_transaction(identity, regular_practice=True) as session:
                 yield session
 
-        await self._workflow.take_turn(
-            transaction,
+        async def prepare(
+            session: VoiceSession, captured: VoiceSegment, handoff: LiveVoiceHandoff
+        ) -> PreparedTurn:
+            assert session.turns is not None
+            return await self._workflow.prepare_live_turn(
+                session.turns,
+                handoff,
+                command_id,
+                expected_revision,
+                captured.text,
+                utc_now,
+                confirmed_voice,
+            )
+
+        captured, prepared = await speech.capture_live(
+            lambda: self.voice_session(token, regular_practice=True),
             organization_id,
             simulation_id,
-            command_id,
             expected_revision,
-            text,
+            audio,
             utc_now,
-            capture_id,
-            deliver=deliver,
+            prepare,
+            confirmed_voice,
+        )
+        await self._workflow.resolve_turn(
+            transaction,
+            prepared,
+            captured.text,
+            utc_now,
+            captured.id,
+            deliver=lambda text: deliver(captured.branch_id, text),
             live_prospect=prospect,
+            on_prepared=on_prepared,
         )
 
     async def live_voice_version(

@@ -10,11 +10,25 @@ x-voice-process: &voice-process
   logging:
     driver: none
 
+x-voice-whisper: &voice-whisper
+  <<: *voice-process
+  image: ghcr.io/ggml-org/whisper.cpp:main@sha256:3035ceb84e41a5b80466faeb92fc154d3ed2325ccb6b17d1369bf5afbbe68597
+  entrypoint: [whisper-server, '--host', '0.0.0.0', '--port', '8080', '--model', '/models/ggml-base-q5_1.bin', '--language', 'es', '--threads', '4', '--tmp-dir', '/tmp', '--audio-ctx', '400', '--best-of', '1', '--beam-size', '1']
+  mem_limit: 768m
+  cpus: 4
+  volumes:
+    - type: bind
+      source: ../../.cache/hp-voice/models/ggml-base-q5_1.bin
+      target: /models/ggml-base-q5_1.bin
+      read_only: true
+      bind: {create_host_path: false}
+
 x-voice-adapter: &voice-adapter
   PEIN_PROVIDER_CA_FILE: /run/pein-voice/ca.pem
   PEIN_STT_PROVIDER: compatible
   PEIN_STT_BASE_URL: https://voice-provider:8443/v1
   PEIN_STT_MODEL: whisper-base
+  PEIN_STT_WHISPER_PCM_FAST_PATH: 'true'
   PEIN_STT_API_KEY: ''
   PEIN_TTS_PROVIDER: compatible
   PEIN_TTS_BASE_URL: https://voice-provider:8443/v1
@@ -65,6 +79,8 @@ services:
       voice-vllm:
         condition: service_healthy
       voice-whisper:
+        condition: service_started
+      voice-whisper-pcm:
         condition: service_started
       voice-piper:
         condition: service_started
@@ -147,18 +163,12 @@ services:
         bind: {create_host_path: false}
 
   voice-whisper:
-    <<: *voice-process
-    image: ghcr.io/ggml-org/whisper.cpp:main@sha256:3035ceb84e41a5b80466faeb92fc154d3ed2325ccb6b17d1369bf5afbbe68597
-    entrypoint: [whisper-server]
-    command: ['--host', '0.0.0.0', '--port', '8080', '--model', '/models/ggml-base-q5_1.bin', '--language', 'es', '--threads', '2', '--convert', '--tmp-dir', '/tmp', '--audio-ctx', '400', '--best-of', '1', '--beam-size', '1']
-    mem_limit: 768m
-    cpus: 2
-    volumes:
-      - type: bind
-        source: ../../.cache/hp-voice/models/ggml-base-q5_1.bin
-        target: /models/ggml-base-q5_1.bin
-        read_only: true
-        bind: {create_host_path: false}
+    <<: *voice-whisper
+    command: ['--convert']
+
+  voice-whisper-pcm:
+    <<: *voice-whisper
+    command: []
 
   voice-piper:
     <<: *voice-process
@@ -167,7 +177,7 @@ services:
       context: .
       dockerfile: voice-piper.Dockerfile
     mem_limit: 512m
-    cpus: 1
+    cpus: 2
     volumes:
       - type: bind
         source: ../../.cache/hp-voice/models/es_ES-davefx-medium.onnx

@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import timedelta
 from typing import cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -14,16 +14,21 @@ from app.organizations.domain.models import Membership
 from app.organizations.domain.roles import Role
 from app.prospects.domain.models import PersonaProfile
 from app.scenarios.application.ports import ScenarioRepository
-from app.scenarios.domain.models import Scenario
-from app.shared.errors import Conflict
+from app.scenarios.domain.models import Scenario, ScenarioVersion
+from app.shared.errors import AccessDenied, Conflict
 from app.simulations.application.ports import SimulationRepository
-from app.simulations.application.service import PreparedTurn, SimulationRunner
+from app.simulations.application.service import (
+    ConfirmedVoiceContext,
+    PreparedTurn,
+    SimulationRunner,
+)
 from app.simulations.application.turn_workflow import SimulationTurnWorkflow, TurnSession
 from app.simulations.domain.models import (
     AnalysisContext,
     ProspectContext,
     ProspectPlan,
     QuestionKind,
+    SimulationReplay,
     SimulationStatus,
     TurnObservation,
     active_elapsed,
@@ -49,12 +54,13 @@ class Fixture:
         membership = Membership(
             uuid4(), self.tenant, self.actor, "SDR", frozenset({Role.SDR}), True
         )
+        self.organizations = MemoryOrganizations(membership)
         self.simulations = MemorySimulations()
         fake = FakeLLMAdapter()
         self.runner = SimulationRunner(
             cast(SimulationRepository, self.simulations),
             cast(ScenarioRepository, MemoryScenarios(scenario, self.sealed)),
-            cast(OrganizationRepository, MemoryOrganizations(membership)),
+            cast(OrganizationRepository, self.organizations),
             fake,
             fake,
         )
@@ -70,6 +76,47 @@ class Fixture:
             yield TurnSession(self.actor, self.runner)
         finally:
             self.in_transaction = False
+
+
+async def test_live_handoff_checks_membership_again_after_the_organization_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = Fixture()
+    start = await fixture.runner.start(
+        fixture.actor, fixture.tenant, fixture.sealed.id, "Hipótesis", 1, NOW
+    )
+    _, lease = await fixture.runner.begin_live_voice_wait(
+        fixture.actor, fixture.tenant, start.simulation.id, 1, NOW, 20
+    )
+    assert lease is not None
+
+    async def lock_organization(organization: UUID) -> None:
+        assert organization == fixture.tenant
+        fixture.organizations.membership = replace(
+            fixture.organizations.membership, roles=frozenset({Role.CANDIDATE})
+        )
+
+    monkeypatch.setattr(fixture.organizations, "lock_organization", lock_organization)
+    with pytest.raises(AccessDenied):
+        await fixture.runner.finish_live_voice_wait(fixture.actor, lease, NOW, None)
+    assert fixture.simulations.lease == lease
+
+
+async def test_live_handoff_does_not_consume_a_replaced_pause() -> None:
+    fixture = Fixture()
+    start = await fixture.runner.start(
+        fixture.actor, fixture.tenant, fixture.sealed.id, "Hipótesis", 1, NOW
+    )
+    _, lease = await fixture.runner.begin_live_voice_wait(
+        fixture.actor, fixture.tenant, start.simulation.id, 1, NOW, 20
+    )
+    assert lease is not None
+    replacement = replace(lease, id=uuid4())
+    fixture.simulations.lease = replacement
+
+    with pytest.raises(Conflict, match="La llamada ha cambiado"):
+        await fixture.runner.finish_live_voice_wait(fixture.actor, lease, NOW, None)
+    assert fixture.simulations.lease == replacement
 
 
 async def test_provider_runs_outside_transactions_and_latency_is_excluded() -> None:
@@ -363,3 +410,82 @@ async def test_failed_analysis_never_calls_the_prospect_or_confirms_a_turn() -> 
     assert failure.value.code == "invalid_analysis"
     assert fixture.simulations.current is not None and fixture.simulations.current.revision == 1
     assert fixture.simulations.lease is None and not fixture.simulations.commands
+
+
+@pytest.mark.parametrize(
+    "mismatch",
+    [
+        None,
+        "organization_id",
+        "participant_membership_id",
+        "active_branch_id",
+        "scenario_version_id",
+        "revision",
+        "event_sequence",
+    ],
+)
+async def test_live_turn_reuses_only_matching_confirmed_history(
+    monkeypatch: pytest.MonkeyPatch,
+    mismatch: str | None,
+) -> None:
+    fixture = Fixture()
+    start = await fixture.runner.start(
+        fixture.actor, fixture.tenant, fixture.sealed.id, "Hipótesis", 1, NOW
+    )
+    simulation_id = start.simulation.id
+    first = await fixture.runner.prepare_turn(
+        fixture.actor, fixture.tenant, simulation_id, uuid4(), 1, "Turno confirmado", NOW
+    )
+    assert isinstance(first, PreparedTurn)
+    receipt = await fixture.runner.accept_turn(
+        fixture.actor, first, ProspectPlan("De acuerdo."), NOW
+    )
+    confirmed = await fixture.runner.replay(fixture.actor, fixture.tenant, simulation_id)
+    confirmed = replace(confirmed, turns=(first.pending.sdr_turn,))
+    if mismatch is not None:
+        state = confirmed.simulation
+        different_states = {
+            "organization_id": replace(state, organization_id=uuid4()),
+            "participant_membership_id": replace(state, participant_membership_id=uuid4()),
+            "active_branch_id": replace(state, active_branch_id=uuid4()),
+            "scenario_version_id": replace(state, scenario_version_id=uuid4()),
+            "revision": replace(state, revision=99),
+            "event_sequence": replace(state, event_sequence=99),
+        }
+        confirmed = replace(confirmed, simulation=different_states[mismatch])
+
+    history_reads = 0
+    published_reads = 0
+    read_replay = fixture.simulations.replay
+    read_version = MemoryScenarios.get_version
+
+    async def count_replay(organization: UUID, simulation: UUID) -> SimulationReplay | None:
+        nonlocal history_reads
+        history_reads += 1
+        return await read_replay(organization, simulation)
+
+    async def count_version(
+        self: MemoryScenarios, organization: UUID, version_id: UUID
+    ) -> ScenarioVersion | None:
+        nonlocal published_reads
+        published_reads += 1
+        return await read_version(self, organization, version_id)
+
+    monkeypatch.setattr(fixture.simulations, "replay", count_replay)
+    monkeypatch.setattr(MemoryScenarios, "get_version", count_version)
+    second = await fixture.runner.prepare_turn(
+        fixture.actor,
+        fixture.tenant,
+        simulation_id,
+        uuid4(),
+        receipt.revision,
+        "Segunda pregunta",
+        NOW,
+        continuous_voice=True,
+        confirmed_voice=ConfirmedVoiceContext(confirmed, fixture.sealed),
+    )
+    assert isinstance(second, PreparedTurn)
+    assert history_reads == published_reads == int(mismatch is not None)
+    assert tuple(message.text for message in second.pending.prospect_context.conversation) == (
+        ("Turno confirmado", "Segunda pregunta") if mismatch is None else ("Segunda pregunta",)
+    )

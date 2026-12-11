@@ -1,6 +1,11 @@
 const START_FRAMES = 5;
 const PREROLL_FRAMES = 10;
-const END_FRAMES = 28;
+const ESTABLISHED_SPEECH_FRAMES = 45;
+const ESTABLISHED_BODY_FRAMES = 60;
+const QUIET_END_FRAMES = 16;
+const UNCERTAIN_END_FRAMES = 28;
+const INITIAL_END_FRAMES = 30;
+const TRAILING_FRAMES = 4;
 const MAX_FRAMES = 1490;
 
 export type AudioFrame = { audio: ArrayBuffer; rms: number };
@@ -11,15 +16,29 @@ export class UtteranceCapture {
   private speech: ArrayBuffer[] | null = null;
   private consecutiveSpeech = 0;
   private consecutiveSilence = 0;
+  private consecutiveQuiet = 0;
+  private voicedFrames = 0;
+  private speechOffset = 0;
   private noise = 0.005;
 
   append(frame: AudioFrame): { started?: true; finished?: ArrayBuffer[] } {
     const audible = frame.rms >= Math.max(0.014, this.noise * 3);
     if (this.speech) {
       this.speech.push(frame.audio);
+      if (audible) this.voicedFrames += 1;
+      const quiet = frame.rms < Math.max(0.008, this.noise * 1.6);
+      this.consecutiveQuiet = quiet ? this.consecutiveQuiet + 1 : 0;
       this.consecutiveSilence = audible ? 0 : this.consecutiveSilence + 1;
-      if (this.consecutiveSilence < END_FRAMES && this.speech.length < MAX_FRAMES) return {};
-      const finished = this.speech;
+      // Short greetings can contain a clearly quiet gap before a second clause.
+      const bodyFrames = this.speech.length - this.speechOffset - this.consecutiveQuiet;
+      const established =
+        this.voicedFrames >= ESTABLISHED_SPEECH_FRAMES && bodyFrames >= ESTABLISHED_BODY_FRAMES;
+      const clearPause = established && this.consecutiveQuiet >= QUIET_END_FRAMES;
+      const endFrames = established ? UNCERTAIN_END_FRAMES : INITIAL_END_FRAMES;
+      if (!clearPause && this.consecutiveSilence < endFrames && this.speech.length < MAX_FRAMES)
+        return {};
+      const excessQuiet = Math.max(0, this.consecutiveQuiet - TRAILING_FRAMES);
+      const finished = excessQuiet ? this.speech.slice(0, -excessQuiet) : this.speech;
       this.clear();
       return { finished };
     }
@@ -30,6 +49,8 @@ export class UtteranceCapture {
     if (this.consecutiveSpeech < START_FRAMES) return {};
     this.speech = this.preroll;
     this.preroll = [];
+    this.voicedFrames = this.consecutiveSpeech;
+    this.speechOffset = this.speech.length - this.consecutiveSpeech;
     return { started: true };
   }
 
@@ -38,5 +59,8 @@ export class UtteranceCapture {
     this.speech = null;
     this.consecutiveSpeech = 0;
     this.consecutiveSilence = 0;
+    this.consecutiveQuiet = 0;
+    this.voicedFrames = 0;
+    this.speechOffset = 0;
   }
 }

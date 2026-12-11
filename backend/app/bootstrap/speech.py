@@ -32,7 +32,8 @@ class SpeechProviders:
                     settings.stt_api_key.get_secret_value() if settings.stt_api_key else None,
                     settings.voice_timeout_seconds,
                     settings.voice_concurrency,
-                )
+                ),
+                whisper_pcm_fast_path=settings.stt_whisper_pcm_fast_path,
             )
         if settings.tts_provider == "compatible":
             assert settings.tts_base_url is not None and settings.tts_model is not None

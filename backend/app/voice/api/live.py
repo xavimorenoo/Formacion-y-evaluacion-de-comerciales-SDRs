@@ -4,6 +4,7 @@ import asyncio
 import io
 import time
 import wave
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Literal, Protocol
 from uuid import UUID
@@ -35,8 +36,7 @@ from app.simulations.api.schemas import (
 )
 from app.simulations.application.live_prospect import PreparedVoiceProspect, VoiceProspectSelector
 from app.simulations.application.service import SimulationExperience
-from app.simulations.application.turn_workflow import VoiceDelivery
-from app.simulations.domain.models import SimulationStatus
+from app.simulations.domain.models import SimulationReplay, SimulationStatus
 from app.voice.application.workflow import VoiceSession, VoiceWorkflow
 from app.voice.domain.models import MAX_CAPTURE_MS, AudioCapture, SynthesizedSpeech
 
@@ -65,10 +65,12 @@ class LiveVoiceAccess(Protocol):
         simulation_id: UUID,
         command_id: UUID,
         expected_revision: int,
-        text: str,
-        capture_id: UUID,
-        deliver: VoiceDelivery,
+        audio: AudioCapture,
+        speech: VoiceWorkflow,
+        on_prepared: Callable[[], Awaitable[None]],
+        deliver: Callable[[UUID, str], Awaitable[bool]],
         prospect: PreparedVoiceProspect,
+        confirmed_replay: SimulationReplay,
     ) -> None: ...
 
     async def live_voice_version(
@@ -184,10 +186,19 @@ class LiveVoice:
             ):
                 version = await self._access.live_voice_version(token, organization, simulation)
                 sounds = CallAudio(self._workflow)
-                async with asyncio.timeout(30):
+                clock = asyncio.get_running_loop().time
+                startup_deadline = clock() + 30
+                async with asyncio.timeout_at(startup_deadline):
                     prospect = await self._selector.prepare(version)
                     for text in prospect.prewarm_phrases():
                         await sounds.speak(text)
+                try:
+                    async with asyncio.timeout_at(min(startup_deadline, clock() + 4)):
+                        for text in prospect.optional_prewarm_phrases():
+                            await sounds.speak(text)
+                except (DependencyUnavailable, TimeoutError):
+                    # The normal on-demand synthesis path can still serve these replies.
+                    pass
                 current = await self._current(token, organization, simulation, require_input=True)
                 if current.replay.simulation.status is not SimulationStatus.RUNNING:
                     raise Conflict("La práctica ya no está activa.")
@@ -217,6 +228,7 @@ class LiveVoice:
                             audio,
                             prospect,
                             sounds,
+                            current.replay,
                         )
                     if finish is not None and finish.type == "hangup":
                         # The turn has committed before ending, including an interrupted reply.
@@ -265,19 +277,24 @@ class LiveVoice:
         audio: AudioCapture,
         prospect: PreparedVoiceProspect,
         sounds: CallAudio,
+        confirmed_replay: SimulationReplay,
     ) -> tuple[SimulationExperience, Finish | None]:
-        current = await self._current(token, organization, simulation, require_input=True)
-        if current.replay.simulation.coach_mode is not CoachMode.OFF:
-            raise Conflict("Desactiva el coach para usar la voz en directo.")
         disconnected = False
         finish: Finish | None = None
 
-        async def deliver(text: str) -> bool:
+        async def notify_prepared() -> None:
+            nonlocal disconnected
+            try:
+                await websocket.send_json({"type": "state", "state": "thinking"})
+            except WebSocketDisconnect:
+                disconnected = True
+
+        async def deliver(branch: UUID, text: str) -> bool:
             nonlocal disconnected, finish
             if disconnected:
                 return False
             result = await self._deliver(
-                websocket, token, organization, simulation, frame, text, sounds
+                websocket, token, organization, simulation, frame, branch, text, sounds
             )
             if isinstance(result, Finish):
                 finish = result
@@ -289,28 +306,18 @@ class LiveVoice:
 
         with activity_scope(organization_id=organization, simulation_id=simulation):
             await websocket.send_json({"type": "state", "state": "transcribing"})
-            captured = await self._workflow.transcribe(
-                lambda: self._access.voice_session(token, regular_practice=True),
-                organization,
-                simulation,
-                frame.expected_revision,
-                audio,
-                utc_now,
-            )
-            try:
-                await websocket.send_json({"type": "state", "state": "thinking"})
-            except WebSocketDisconnect:
-                disconnected = True
             await self._access.take_live_voice_turn(
                 token,
                 organization,
                 simulation,
                 frame.command_id,
                 frame.expected_revision,
-                captured.text,
-                captured.id,
+                audio,
+                self._workflow,
+                notify_prepared,
                 deliver,
                 prospect,
+                confirmed_replay,
             )
         if disconnected:
             raise WebSocketDisconnect(code=1000)
@@ -323,14 +330,21 @@ class LiveVoice:
         organization: UUID,
         simulation: UUID,
         frame: LiveTurn,
+        branch: UUID,
         text: str,
         sounds: CallAudio,
     ) -> bool | Finish | None:
         audio = await sounds.speak(text)
         if audio.duration_ms > MAX_REPLY_MS:
             raise DependencyUnavailable("La respuesta supera el límite de voz en directo.")
-        current = await self._current(token, organization, simulation, require_input=False)
-        if current.replay.simulation.revision != frame.expected_revision:
+        async with self._access.voice_session(token, regular_practice=True) as session:
+            current = await session.calls.live_state(session.actor, organization, simulation)
+        if (
+            current.revision != frame.expected_revision
+            or current.active_branch_id != branch
+            or current.status is not SimulationStatus.RUNNING
+            or current.coach_mode is not CoachMode.OFF
+        ):
             raise Conflict("La práctica ha avanzado. Recupera la llamada por texto.")
         try:
             command = str(frame.command_id)

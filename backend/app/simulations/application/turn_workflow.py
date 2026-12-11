@@ -25,9 +25,15 @@ from app.simulations.application.ports import (
     TurnAttachmentPort,
 )
 from app.simulations.application.prospect_analysis import observe_prospect
-from app.simulations.application.service import PreparedTurn, SimulationRunner, apply_observation
+from app.simulations.application.service import (
+    ConfirmedVoiceContext,
+    LiveVoiceHandoff,
+    PreparedTurn,
+    SimulationRunner,
+    apply_observation,
+)
 from app.simulations.domain.engine import SimulationEngine
-from app.simulations.domain.models import ProspectAct, ProspectPlan, TurnReceipt
+from app.simulations.domain.models import ProspectAct, ProspectPlan, SimulationReplay, TurnReceipt
 
 VoiceDelivery = Callable[[str], Awaitable[bool]]
 
@@ -63,33 +69,114 @@ class SimulationTurnWorkflow:
         *,
         deliver: VoiceDelivery | None = None,
         live_prospect: PreparedVoiceProspect | None = None,
+        confirmed_replay: SimulationReplay | None = None,
     ) -> TurnReceipt:
         async with transaction() as session:
-            prepared = await session.runner.prepare_turn(
-                session.actor,
+            prepared = await self.prepare_turn(
+                session,
                 organization_id,
                 simulation_id,
                 command_id,
                 expected_revision,
                 text,
-                clock(),
-                self._timeout + (45 if deliver is not None else 5),
+                clock,
+                voice_capture_id,
                 continuous_voice=deliver is not None,
+                confirmed_voice=(
+                    ConfirmedVoiceContext(confirmed_replay, live_prospect.version)
+                    if confirmed_replay is not None and live_prospect is not None
+                    else None
+                ),
             )
-            if voice_capture_id is not None:
-                if session.attachments is None:
-                    raise DependencyUnavailable("La voz no está configurada. Continúa por texto.")
-                await session.attachments.validate(
-                    organization_id,
-                    simulation_id,
-                    voice_capture_id,
-                    command_id,
-                    expected_revision,
-                    already_confirmed=isinstance(prepared, TurnReceipt),
-                )
+        return await self.resolve_turn(
+            transaction,
+            prepared,
+            text,
+            clock,
+            voice_capture_id,
+            deliver=deliver,
+            live_prospect=live_prospect,
+        )
+
+    async def prepare_turn(
+        self,
+        session: TurnSession,
+        organization_id: UUID,
+        simulation_id: UUID,
+        command_id: UUID,
+        expected_revision: int,
+        text: str,
+        clock: Callable[[], datetime],
+        voice_capture_id: UUID | None,
+        *,
+        continuous_voice: bool = False,
+        confirmed_voice: ConfirmedVoiceContext | None = None,
+    ) -> PreparedTurn | TurnReceipt:
+        prepared = await session.runner.prepare_turn(
+            session.actor,
+            organization_id,
+            simulation_id,
+            command_id,
+            expected_revision,
+            text,
+            clock(),
+            self._timeout + (45 if continuous_voice else 5),
+            continuous_voice=continuous_voice,
+            confirmed_voice=confirmed_voice,
+        )
+        if voice_capture_id is not None:
+            if session.attachments is None:
+                raise DependencyUnavailable("La voz no está configurada. Continúa por texto.")
+            await session.attachments.validate(
+                organization_id,
+                simulation_id,
+                voice_capture_id,
+                command_id,
+                expected_revision,
+                already_confirmed=isinstance(prepared, TurnReceipt),
+            )
+        return prepared
+
+    async def prepare_live_turn(
+        self,
+        session: TurnSession,
+        handoff: LiveVoiceHandoff,
+        command_id: UUID,
+        expected_revision: int,
+        text: str,
+        clock: Callable[[], datetime],
+        confirmed_voice: ConfirmedVoiceContext,
+    ) -> PreparedTurn:
+        # A fresh capture was created from this locked handoff, never from a client ID.
+        if session.attachments is None:
+            raise DependencyUnavailable("La voz no está configurada. Continúa por texto.")
+        return await session.runner.prepare_live_voice_turn(
+            handoff,
+            command_id,
+            expected_revision,
+            text,
+            clock(),
+            self._timeout + 45,
+            confirmed_voice,
+        )
+
+    async def resolve_turn(
+        self,
+        transaction: Callable[[], AbstractAsyncContextManager[TurnSession]],
+        prepared: PreparedTurn | TurnReceipt,
+        text: str,
+        clock: Callable[[], datetime],
+        voice_capture_id: UUID | None,
+        *,
+        deliver: VoiceDelivery | None = None,
+        live_prospect: PreparedVoiceProspect | None = None,
+        on_prepared: Callable[[], Awaitable[None]] | None = None,
+    ) -> TurnReceipt:
         if isinstance(prepared, TurnReceipt):
             return prepared
         try:
+            if on_prepared is not None:
+                await on_prepared()
             limit = prepared.version.difficulty.time_limit_seconds
             if limit is not None and prepared.pending.state.active_seconds >= limit:
                 plan = ProspectPlan("El tiempo de la llamada ha finalizado.", ProspectAct.HANG_UP)
