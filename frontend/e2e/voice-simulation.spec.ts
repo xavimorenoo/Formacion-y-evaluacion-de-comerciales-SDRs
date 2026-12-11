@@ -52,9 +52,9 @@ async function openCall(page: Page, request: APIRequestContext) {
       .locator('#main-content')
       .getByRole('link', { name: 'Entrenar', exact: true })
       .click();
-    await page.getByRole('link', { name: 'Preparar llamada', exact: true }).click();
-    await page.getByLabel('¿Cuál es tu hipótesis de dolor?').fill('Proceso comercial manual.');
-    await page.getByRole('button', { name: 'Iniciar llamada', exact: true }).click();
+    await page.getByRole('link', { name: /^Preparar llamada:/ }).click();
+    await page.getByLabel('Tu hipótesis').fill('Proceso comercial manual.');
+    await page.getByRole('button', { name: 'Practicar por texto', exact: true }).click();
     await expect(page).toHaveURL(/\/simulation\/[^/]+\/[^/]+$/);
     const call = { id: new URL(page.url()).pathname.split('/').at(-1)! };
     return { person, org, call, headers, api };
@@ -180,7 +180,7 @@ test('voice streams microphone, reviews transcript, confirms turn and plays TTS'
     await expect(
       page.getByRole('status').filter({ hasText: 'Grabando tu respuesta' }),
     ).toBeVisible();
-    await page.getByRole('button', { name: 'Continuar por texto', exact: true }).click();
+    await page.getByRole('button', { name: 'Pasar a texto', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Controles de voz' })).toHaveCount(0);
     await expect
       .poll(() =>
@@ -194,7 +194,7 @@ test('voice streams microphone, reviews transcript, confirms turn and plays TTS'
     await page.getByLabel('Tu respuesta').fill('Gracias, sigamos con el proceso actual.');
     await page.getByRole('button', { name: 'Enviar', exact: true }).click();
     await expect(page.locator('.transcript-turn')).toHaveCount(4);
-    await page.getByRole('button', { name: 'Finalizar llamada', exact: true }).click();
+    await page.getByRole('button', { name: 'Colgar', exact: true }).click();
     await expect(page.getByText('Práctica finalizada', { exact: true })).toBeVisible();
     const report = await request.get(
       `${fixture.api}/organizations/${fixture.org.id}/simulations/${fixture.call.id}/report`,
@@ -233,7 +233,7 @@ test('denied microphone retains the text fallback', async ({ page, request }, in
           `checkpoint-18-denied-${info.project.name}.png`,
         ),
       });
-    await page.getByRole('button', { name: 'Continuar por texto', exact: true }).click();
+    await page.getByRole('button', { name: 'Pasar a texto', exact: true }).click();
     await page.getByLabel('Tu respuesta').fill('Hola, ¿cómo trabajáis actualmente?');
     await page.getByRole('button', { name: 'Enviar', exact: true }).click();
     await expect(page.locator('.transcript-turn')).toHaveCount(2);
@@ -282,10 +282,8 @@ test('a complete voice call reports participation by audio duration', async ({
     const speech = page.waitForResponse((response) => response.url().includes('/voice/speech/'));
     await page.getByRole('button', { name: 'Enviar', exact: true }).click();
     expect((await speech).status()).toBe(200);
-    await expect(
-      page.getByRole('button', { name: 'Finalizar llamada', exact: true }),
-    ).toBeEnabled();
-    await page.getByRole('button', { name: 'Finalizar llamada', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Colgar', exact: true })).toBeEnabled();
+    await page.getByRole('button', { name: 'Colgar', exact: true }).click();
     await page.getByRole('link', { name: 'Ver informe', exact: true }).click();
     await expect(page.getByText(/Por duración de audio registrado:/)).toBeVisible({
       timeout: 45_000,

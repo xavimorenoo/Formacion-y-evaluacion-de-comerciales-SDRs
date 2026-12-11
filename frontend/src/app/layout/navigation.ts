@@ -1,9 +1,8 @@
 import {
   BarChart3,
   BookOpenText,
-  History,
-  Home,
   Library,
+  Play,
   UserRound,
   UsersRound,
   type LucideIcon,
@@ -11,31 +10,24 @@ import {
 
 export interface NavigationItem {
   label: string;
-  mobileLabel?: string;
   path: string;
   icon: LucideIcon;
-  mobile?: boolean;
 }
 
 export const primaryNavigation: NavigationItem[] = [
-  { label: 'Inicio', path: '/app', icon: Home, mobile: true },
-  {
-    label: 'Entrenamiento',
-    mobileLabel: 'Entrenar',
-    path: '/app/training',
-    icon: BookOpenText,
-    mobile: true,
-  },
-  { label: 'Escenarios', path: '/app/scenarios', icon: Library, mobile: true },
-  { label: 'Historial', path: '/app/history', icon: History, mobile: true },
-  { label: 'Analítica', path: '/app/analytics', icon: BarChart3 },
-  { label: 'Equipo', path: '/app/team', icon: UsersRound },
+  { label: 'Entrenar', path: '/app/training', icon: Play },
+  { label: 'Mi progreso', path: '/app/history', icon: BarChart3 },
   { label: 'Biblioteca', path: '/app/learning', icon: BookOpenText },
+];
+
+export const managementNavigation = [
+  { label: 'Escenarios', path: '/app/scenarios', icon: Library, permission: 'scenario.manage' },
+  { label: 'Equipo', path: '/app/team', icon: UsersRound, permission: 'analytics.read_team' },
+  { label: 'Selección', path: '/app/hiring', icon: UsersRound, permission: 'hiring.manage' },
 ];
 
 export const accountNavigation: NavigationItem = {
   label: 'Cuenta',
   path: '/app/account',
   icon: UserRound,
-  mobile: true,
 };

@@ -1,0 +1,132 @@
+.app-shell.practice-shell {
+  --practice-paper: #f6f4ed;
+  --practice-panel: #fff;
+  --practice-ink: #16241f;
+  --practice-green: #103c32;
+  --practice-selected: #dce9d5;
+  --practice-border: #d9d8cf;
+  font-family: 'Instrument Sans', Inter, system-ui, sans-serif;
+  grid-template-columns: minmax(185px, 16.5vw) minmax(0, 1fr);
+  color: var(--practice-ink);
+  background: var(--practice-paper);
+}
+
+.practice-shell .sidebar {
+  gap: 20px;
+  overflow: auto;
+  padding: 26px 14px;
+  border-color: var(--practice-border);
+  background: var(--practice-paper);
+}
+
+.practice-shell .sidebar > .brand {
+  margin: 0 14px 14px;
+}
+
+.practice-shell .sidebar .organization-switcher {
+  display: block;
+  width: 100%;
+}
+
+.practice-shell .sidebar .organization-switcher select {
+  background-color: transparent;
+  border-color: var(--practice-border);
+}
+
+.practice-shell .nav-link {
+  color: var(--practice-ink);
+}
+
+.practice-shell .nav-link:hover,
+.practice-shell .nav-link.is-active {
+  background: var(--practice-selected);
+  color: var(--practice-green);
+}
+
+.practice-shell .nav-link.is-active::before {
+  content: none;
+}
+
+.management-navigation summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.management-navigation summary::-webkit-details-marker {
+  display: none;
+}
+
+.management-chevron {
+  margin-left: auto;
+}
+
+.management-navigation[open] .management-chevron {
+  transform: rotate(180deg);
+}
+
+.sidebar .management-navigation > div {
+  padding-left: 12px;
+}
+
+.practice-shell .app-content {
+  min-height: 100svh;
+}
+
+.practice-shell .app-content-wide {
+  width: 100%;
+  padding: 0;
+}
+
+@media (min-width: 761px) {
+  .practice-shell .app-topbar {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .app-shell.practice-shell {
+    grid-template-columns: minmax(0, 1fr);
+    padding-bottom: calc(74px + env(safe-area-inset-bottom));
+  }
+
+  .practice-shell .app-topbar {
+    background: var(--practice-paper);
+  }
+
+  .practice-shell .app-content,
+  .practice-shell .app-content-wide {
+    min-height: 0;
+  }
+
+  .practice-shell .mobile-navigation {
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    background: var(--practice-paper);
+  }
+
+  .mobile-navigation .management-navigation summary {
+    display: flex;
+    min-height: 51px;
+    align-items: center;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    padding: 3px 0;
+    font-size: 11px;
+  }
+
+  .mobile-navigation .management-chevron {
+    display: none;
+  }
+
+  .mobile-navigation .management-navigation > div {
+    position: absolute;
+    right: 12px;
+    bottom: calc(62px + env(safe-area-inset-bottom));
+    min-width: 170px;
+    padding: 6px;
+    border: 1px solid var(--practice-border);
+    border-radius: 12px;
+    background: var(--practice-panel);
+    box-shadow: 0 4px 18px #16241f20;
+  }
+}

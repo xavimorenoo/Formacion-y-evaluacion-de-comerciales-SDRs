@@ -51,7 +51,7 @@ test('login, profile, organization, memory-only session and logout', async ({
     await expect(
       page.locator('#main-content').getByRole('combobox', { name: 'Organización activa' }),
     ).not.toHaveValue('');
-    await page.getByRole('link', { name: 'Inicio', exact: true }).click();
+    await page.getByRole('link', { name: 'Pein, inicio', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Buenos días, Equipo.' })).toBeVisible();
     await page.evaluate(() => window.scrollTo(0, 0));
     const pwaNotice = page.getByRole('button', { name: 'Cerrar aviso' });

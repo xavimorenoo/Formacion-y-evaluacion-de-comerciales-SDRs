@@ -1,4 +1,5 @@
 import { spinLabels } from '../scenarios/types';
+import { PracticeSummary, type PracticeSummaryContext } from './PracticeSummary';
 import { painLabels, score, time, type Result } from './types';
 import type { components } from '../../shared/api/schema';
 
@@ -6,10 +7,12 @@ export function ScoreSummary({
   result,
   voice,
   participantLabel = 'tú',
+  practice,
 }: {
   result: Result;
   voice?: components['schemas']['VoiceStatistics'] | null;
   participantLabel?: string;
+  practice?: PracticeSummaryContext | undefined;
 }) {
   const metrics = result.metrics;
   const completeVoice = voice?.status === 'COMPLETE';
@@ -17,43 +20,22 @@ export function ScoreSummary({
   const prospectShare = completeVoice ? voice.prospect_percent : metrics.prospect_talk_percent;
   return (
     <section id="report-summary" aria-labelledby="summary-heading">
-      <h2 id="summary-heading">Resultado de la llamada</h2>
-      <div className="report-score-grid">
-        <article className="report-overall">
-          <span>Puntuación global</span>
-          <strong>
-            {score(result.overall)}
-            <small> / 100</small>
-          </strong>
-          <p>Extracción 60 % · Reunión 25 % · Dolor 15 %</p>
-          <span>
-            Rúbrica {result.rubric_version} ·{' '}
-            {metrics.assisted ? 'Práctica asistida' : 'Sin asistencia'}
-          </span>
-        </article>
-        <article className="report-card report-spin">
-          <h3>Descubrimiento SPIN</h3>
-          {result.spin.map((item) => (
-            <div className="spin-score" key={item.layer}>
-              <div>
-                <span>{spinLabels[item.layer]}</span>
-                <strong>{score(item.score)}</strong>
-              </div>
-              <meter
-                min={0}
-                max={100}
-                value={item.score ?? 0}
-                aria-label={`${spinLabels[item.layer]}: ${score(item.score)}`}
-              />
-              <small>
-                {item.possible_weight
-                  ? `${item.discovered_weight} por preguntas · ${item.volunteered_weight} ofrecido · ${item.possible_weight} posible`
-                  : 'Sin hechos puntuables en esta capa'}
-              </small>
-            </div>
-          ))}
-        </article>
-      </div>
+      <h2 id="summary-heading" className={practice ? 'visually-hidden' : undefined}>
+        Resultado de la llamada
+      </h2>
+      {practice ? (
+        <PracticeSummary
+          {...practice}
+          result={result}
+          overall={<OverallScore result={result} />}
+          spin={<SpinSummary result={result} compact />}
+        />
+      ) : (
+        <div className="report-score-grid">
+          <OverallScore result={result} />
+          <SpinSummary result={result} />
+        </div>
+      )}
       <p className="report-note">
         Pesos iniciales, sin calibración empírica. Cada hecho cuenta una vez: descubierto por
         pregunta = 100 %; ofrecido = 25 %. Público y ruido quedan excluidos. Si no hay hechos
@@ -170,5 +152,50 @@ export function ScoreSummary({
         </article>
       </div>
     </section>
+  );
+}
+
+function OverallScore({ result }: { result: Result }) {
+  return (
+    <article className="report-overall">
+      <span>Puntuación global</span>
+      <strong>
+        {score(result.overall)}
+        <small> / 100</small>
+      </strong>
+      <p>Extracción 60 % · Reunión 25 % · Dolor 15 %</p>
+      <span>
+        Rúbrica {result.rubric_version} ·{' '}
+        {result.metrics.assisted ? 'Práctica asistida' : 'Sin asistencia'}
+      </span>
+    </article>
+  );
+}
+
+function SpinSummary({ result, compact = false }: { result: Result; compact?: boolean }) {
+  const Title = compact ? 'h2' : 'h3';
+  return (
+    <article className={compact ? 'report-spin practice-report-spin' : 'report-card report-spin'}>
+      <Title>Descubrimiento SPIN</Title>
+      {result.spin.map((item) => (
+        <div className="spin-score" key={item.layer}>
+          <div>
+            <span>{spinLabels[item.layer]}</span>
+            <strong>{score(item.score)}</strong>
+          </div>
+          <meter
+            min={0}
+            max={100}
+            value={item.score ?? 0}
+            aria-label={`${spinLabels[item.layer]}: ${score(item.score)}`}
+          />
+          <small>
+            {item.possible_weight
+              ? `${item.discovered_weight} por preguntas · ${item.volunteered_weight} ofrecido · ${item.possible_weight} posible`
+              : 'Sin hechos puntuables en esta capa'}
+          </small>
+        </div>
+      ))}
+    </article>
   );
 }

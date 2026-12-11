@@ -1,3 +1,11 @@
+@font-face {
+  font-family: 'Instrument Sans';
+  src: url('./fonts/instrument-sans-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+}
+
 :root {
   font-family:
     Inter,
@@ -485,8 +493,7 @@ textarea:hover {
   margin-bottom: 0;
 }
 
-.mobile-account-logout {
-  display: none;
+.account-logout {
   flex: 0 0 auto;
 }
 
@@ -2338,10 +2345,6 @@ input[type='range'] {
 
   .account-heading {
     flex-direction: column;
-  }
-
-  .mobile-account-logout {
-    display: inline-flex;
   }
 
   .pwa-prompt {

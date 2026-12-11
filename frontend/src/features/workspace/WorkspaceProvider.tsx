@@ -10,13 +10,15 @@ import { accountQueryKey, WorkspaceContext } from './context';
 export function WorkspaceProvider({
   client,
   userId,
+  routeOrganizationId = '',
   children,
 }: {
   client: SupabaseClient;
   userId: string;
+  routeOrganizationId?: string;
   children: ReactNode;
 }) {
-  const [requestedOrganization, setRequestedOrganization] = useState('');
+  const [selection, setSelection] = useState({ route: '', requested: '' });
   const account = useQuery({
     queryKey: accountQueryKey(userId),
     staleTime: 0,
@@ -47,18 +49,23 @@ export function WorkspaceProvider({
       </div>
     );
 
-  const selectedOrganizationId = account.data.organizations.some(
-    (organization) => organization.id === requestedOrganization,
-  )
-    ? requestedOrganization
-    : (account.data.organizations[0]?.id ?? '');
+  const organizations = account.data.organizations;
+  const route = organizations.find(({ id }) => id === routeOrganizationId)?.id ?? '';
+  if (route !== selection.route) {
+    setSelection({ route, requested: route || selection.requested });
+  }
+  const selectedOrganizationId =
+    route ||
+    organizations.find(({ id }) => id === selection.requested)?.id ||
+    organizations[0]?.id ||
+    '';
 
   return (
     <WorkspaceContext.Provider
       value={{
         ...account.data,
         selectedOrganizationId,
-        selectOrganization: setRequestedOrganization,
+        selectOrganization: (requested) => setSelection({ route, requested }),
       }}
     >
       {children}

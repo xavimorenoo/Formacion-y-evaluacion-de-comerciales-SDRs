@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../shared/api/client';
+import type * as BenchmarkApi from '../benchmarks/api';
 import type * as ReportApi from './api';
 import { LearningReview } from './LearningReview';
 import { ReportPage } from './ReportPage';
@@ -14,8 +15,13 @@ const api = vi.hoisted(() => ({
   getTeamReport: vi.fn(),
   getHiringReport: vi.fn(),
   requestEvaluation: vi.fn(),
+  getBenchmark: vi.fn(),
 }));
 vi.mock('./api', async (original) => ({ ...(await original<typeof ReportApi>()), ...api }));
+vi.mock('../benchmarks/api', async (original) => ({
+  ...(await original<typeof BenchmarkApi>()),
+  getBenchmark: api.getBenchmark,
+}));
 vi.mock('../auth/context', () => ({
   useAuth: () => ({ client: {}, session: { user: { id: 'user' } } }),
 }));
@@ -110,7 +116,7 @@ function result(): Result {
               turn_index: 1,
               speaker: 'SDR',
               start: 0,
-              end: 21,
+              end: 22,
               quote: '¿Cómo gestionáis esto?',
             },
           ],
@@ -160,6 +166,7 @@ describe('Post-call evaluation states', () => {
     api.getTeamReport.mockReset();
     api.getHiringReport.mockReset();
     api.requestEvaluation.mockReset();
+    api.getBenchmark.mockReset();
   });
 
   it.each(['manager', 'candidate'] as const)(
@@ -255,8 +262,58 @@ describe('Post-call evaluation states', () => {
     expect(onSelect).toHaveBeenCalledWith({
       turnId: 'turn',
       start: 0,
-      end: 21,
+      end: 22,
       quote: '¿Cómo gestionáis esto?',
     });
+  });
+
+  it('prioritizes the best available exercise and repeats the exact scenario version', async () => {
+    const data = report('COMPLETED');
+    data.scenario_version_id = 'version-one';
+    const scored = result();
+    const opportunity = (
+      key: string,
+      weight: number,
+      available: boolean,
+      approach: string,
+    ): Result['missed_opportunities'][number] => ({
+      key,
+      name: key,
+      description: key,
+      layer: 'PROBLEM',
+      weight,
+      available_during_call: available,
+      missing_at_close: [],
+      importance: key,
+      suggested_approach: approach,
+    });
+    scored.overall = 74;
+    scored.missed_opportunities = [
+      opportunity('first', 10, true, 'Empieza por una pregunta general.'),
+      opportunity('sealed', 50, false, 'Pregunta por un dato inaccesible.'),
+      opportunity('main', 20, true, 'Pregunta qué provoca los retrasos.'),
+    ];
+    const feedback = scored.semantic.feedback[0]!;
+    feedback.accepted = true;
+    feedback.rejection_reason = null;
+    data.evaluation!.result = scored;
+    api.getReport.mockResolvedValue(data);
+    api.getBenchmark.mockResolvedValue({
+      version: { scenario_id: 'scenario', scenario_version_id: 'version-one', available: true },
+    });
+    mount();
+
+    await screen.findByRole('heading', { name: 'Informe de práctica' });
+    const summary = within(screen.getByRole('region', { name: 'Resultado de la llamada' }));
+    expect(summary.getByText('Puntuación global')).toBeVisible();
+    expect(summary.getByText('Pregunta qué provoca los retrasos.')).toBeVisible();
+    expect(summary.queryByText('Pregunta por un dato inaccesible.')).not.toBeInTheDocument();
+    expect(summary.queryByText('Empieza por una pregunta general.')).not.toBeInTheDocument();
+    expect(await summary.findByRole('link', { name: 'Repetir práctica' })).toHaveAttribute(
+      'href',
+      '/app/training/scenario?version=version-one&organization=org',
+    );
+    await userEvent.click(summary.getByRole('button', { name: 'Ir al turno 1' }));
+    expect(document.getElementById('report-turn-turn')).toHaveClass('is-selected');
   });
 });

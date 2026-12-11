@@ -210,11 +210,9 @@ test('a real worker update reloads only the consenting tab and preserves a live 
       .getByRole('link', { name: /^Entrena/ })
       .first()
       .click();
-    await page.getByRole('link', { name: 'Preparar llamada', exact: true }).click();
-    await page
-      .getByLabel('¿Cuál es tu hipótesis de dolor?')
-      .fill('El proceso manual genera demoras.');
-    await page.getByRole('button', { name: 'Iniciar llamada', exact: true }).click();
+    await page.getByRole('link', { name: /^Preparar llamada:/ }).click();
+    await page.getByLabel('Tu hipótesis').fill('El proceso manual genera demoras.');
+    await page.getByRole('button', { name: 'Practicar por texto', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Conectado' })).toBeVisible({
       timeout: 20_000,
     });
@@ -269,7 +267,7 @@ test('a real worker update reloads only the consenting tab and preserves a live 
     await page.getByRole('button', { name: 'Enviar', exact: true }).click();
     await expect(page.locator('.transcript-turn')).toHaveCount(2, { timeout: 20_000 });
     await shot(page, info, 'call-preserved');
-    await page.getByRole('button', { name: 'Finalizar llamada', exact: true }).click();
+    await page.getByRole('button', { name: 'Colgar', exact: true }).click();
     await page.getByRole('link', { name: 'Entrenamiento', exact: true }).click();
     await expect(
       page.getByRole('complementary', { name: 'Estado de la aplicación' }),

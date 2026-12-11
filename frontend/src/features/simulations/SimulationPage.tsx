@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Mic, PhoneOff, Send } from 'lucide-react';
-import { Link, Navigate, useParams } from 'react-router';
+import { ArrowLeft, MessageSquare, Mic, PhoneOff, Send } from 'lucide-react';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router';
 import { Brand } from '../../shared/ui/Brand';
 import { ErrorState } from '../../shared/ui/ErrorState';
 import { LoadingState } from '../../shared/ui/LoadingState';
@@ -12,10 +12,12 @@ import { CoachPanel } from './CoachPanel';
 import { useSimulationRealtime, type ConnectionState } from './realtime';
 import {
   outcomeLabels,
+  trainingInitials,
   type CoachingRequest,
   type SimulationSession,
   type SimulationTurn,
 } from './types';
+import './call-room.css';
 
 const VoicePanel = lazy(() =>
   import('../voice/VoicePanel').then((module) => ({ default: module.VoicePanel })),
@@ -34,7 +36,9 @@ export function SimulationPage() {
   const [liveSession, setLiveSession] = useState<SimulationSession | null>(null);
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
-  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [search] = useSearchParams();
+  const [voiceEnabled, setVoiceEnabled] = useState(search.get('voice') === '1');
+  const [conversationOpen, setConversationOpen] = useState(true);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceWaitingSince, setVoiceWaitingSince] = useState<number | null>(null);
   const [voiceCaptureId, setVoiceCaptureId] = useState<string | null>(null);
@@ -169,86 +173,161 @@ export function SimulationPage() {
     if (window.confirm('¿Quieres finalizar esta llamada y conservar el transcript?'))
       ending.mutate();
   }
+  const prospect = simulation.public_brief;
+  const connection = simulation.coach_intervention ? (
+    <div className="live-connection">Pausa del coach</div>
+  ) : active ? (
+    <div className={`live-connection is-${realtime.state}`} role="status">
+      <i aria-hidden="true" /> {connectionLabels[realtime.state]}
+    </div>
+  ) : (
+    <div className="live-connection is-offline">Llamada finalizada</div>
+  );
+  const timer = (
+    <CallTimer simulation={simulation} waitingSince={waitingSince ?? voiceWaitingSince} />
+  );
+  const hangUp = active ? (
+    <button
+      className="end-call-button"
+      type="button"
+      onClick={finish}
+      disabled={ending.isPending || coaching.isPending || voiceBusy}
+    >
+      <PhoneOff size={18} aria-hidden="true" />
+      {ending.isPending ? 'Finalizando…' : assessmentId ? 'Finalizar llamada' : 'Colgar'}
+    </button>
+  ) : (
+    <Link className="return-training" to={assessmentId ? '/candidate' : '/app/training'}>
+      <ArrowLeft size={17} aria-hidden="true" />
+      {assessmentId ? 'Mis pruebas' : 'Entrenamiento'}
+    </Link>
+  );
+  const coachToggle = active && !assessmentId && (
+    <label className="coach-toggle">
+      <input
+        type="checkbox"
+        checked={
+          requestedCoachMode !== null ? requestedCoachMode === 'ON' : simulation.coach_mode === 'ON'
+        }
+        onChange={(event) => coachAction('MODE', event.target.checked ? 'ON' : 'OFF')}
+        disabled={
+          sending ||
+          voiceBusy ||
+          coaching.isPending ||
+          requestedCoachMode !== null ||
+          ending.isPending
+        }
+      />
+      Coach
+    </label>
+  );
+  const transcript = (
+    <section className="call-transcript" aria-label="Transcript de la llamada" aria-live="polite">
+      {simulation.provider_mode === 'fake' && (
+        <p className="call-provider-note">Modo de prueba · Respuestas simuladas</p>
+      )}
+      {simulation.turns.length ? (
+        simulation.turns.map((turn) => (
+          <TranscriptTurn turn={turn} prospectName={prospect.prospect_name} key={turn.id} />
+        ))
+      ) : (
+        <p className="call-opening">Haz tu apertura cuando estés preparado.</p>
+      )}
+      <div ref={transcriptEnd} />
+    </section>
+  );
+
   return (
-    <main className="simulation-screen">
+    <main className={assessmentId ? 'simulation-screen' : 'simulation-screen practice-call-screen'}>
       <title>{`Pein · Llamada · ${simulation.scenario_title}`}</title>
-      <header className="call-bar">
-        <Brand to={assessmentId ? '/candidate' : '/app'} />
-        <div className="call-title">
-          <strong>{simulation.public_brief.company_name}</strong>
-          <span>{simulation.scenario_title}</span>
-        </div>
-        {simulation.coach_intervention ? (
-          <div className="live-connection">Pausa del coach</div>
-        ) : active ? (
-          <div className={`live-connection is-${realtime.state}`} role="status">
-            <i aria-hidden="true" /> {connectionLabels[realtime.state]}
+      {assessmentId ? (
+        <>
+          <header className="call-bar">
+            <Brand to="/candidate" />
+            <div className="call-title">
+              <strong>{prospect.company_name}</strong>
+              <span>{simulation.scenario_title}</span>
+            </div>
+            {connection}
+            {timer}
+            {hangUp}
+          </header>
+          {transcript}
+        </>
+      ) : (
+        <>
+          <header className="practice-call-bar">
+            <Brand to="/app" />
+            <Link
+              to="/app/training"
+              onClick={(event) => {
+                if (active && !window.confirm('¿Volver a entrenar y dejar abierta esta práctica?'))
+                  event.preventDefault();
+              }}
+            >
+              Volver a entrenar
+            </Link>
+          </header>
+          <div className="practice-call-content">
+            <h1>{simulation.scenario_title}</h1>
+            <div className="practice-call-panels">
+              <section className="practice-call-room" aria-label="Interlocutor">
+                <div className="practice-call-timer">{timer}</div>
+                <div className="practice-call-person">
+                  <div className="practice-call-avatar" aria-hidden="true">
+                    {trainingInitials(prospect.prospect_name)}
+                  </div>
+                  <h2>{prospect.prospect_name}</h2>
+                  <p>{[prospect.prospect_role, prospect.sector].filter(Boolean).join(' · ')}</p>
+                  {connection}
+                  <small>Comprador simulado con IA</small>
+                </div>
+                <div className="practice-call-controls">
+                  {coachToggle}
+                  {hangUp}
+                  {active && (
+                    <button
+                      className="practice-call-mode"
+                      type="button"
+                      aria-pressed={voiceEnabled}
+                      onClick={() => setVoiceEnabled((value) => !value)}
+                      disabled={Boolean(simulation.coach_intervention)}
+                    >
+                      {voiceEnabled ? (
+                        <MessageSquare size={19} aria-hidden="true" />
+                      ) : (
+                        <Mic size={19} aria-hidden="true" />
+                      )}
+                      {voiceEnabled ? 'Pasar a texto' : 'Activar voz'}
+                    </button>
+                  )}
+                </div>
+              </section>
+              <aside className={`practice-conversation${conversationOpen ? ' is-expanded' : ''}`}>
+                <header className="practice-conversation-header">
+                  <h2>Conversación</h2>
+                  <button
+                    type="button"
+                    className="practice-conversation-toggle"
+                    aria-expanded={conversationOpen}
+                    aria-controls="practice-conversation-body"
+                    onClick={() => setConversationOpen((value) => !value)}
+                  >
+                    Conversación
+                  </button>
+                  <details className="practice-call-objective">
+                    <summary>Ver objetivo</summary>
+                    <p>{simulation.scenario_description}</p>
+                  </details>
+                </header>
+                <div id="practice-conversation-body" className="practice-conversation-body">
+                  {transcript}
+                </div>
+              </aside>
+            </div>
           </div>
-        ) : (
-          <div className="live-connection is-offline">Llamada finalizada</div>
-        )}
-        <CallTimer simulation={simulation} waitingSince={waitingSince ?? voiceWaitingSince} />
-        {active && !assessmentId ? (
-          <label className="coach-toggle">
-            <input
-              type="checkbox"
-              checked={
-                requestedCoachMode !== null
-                  ? requestedCoachMode === 'ON'
-                  : simulation.coach_mode === 'ON'
-              }
-              onChange={(event) => coachAction('MODE', event.target.checked ? 'ON' : 'OFF')}
-              disabled={
-                sending ||
-                voiceBusy ||
-                coaching.isPending ||
-                requestedCoachMode !== null ||
-                ending.isPending
-              }
-            />
-            Coach
-          </label>
-        ) : null}
-        {active ? (
-          <button
-            className="end-call-button"
-            type="button"
-            onClick={finish}
-            disabled={ending.isPending || coaching.isPending || voiceBusy}
-          >
-            <PhoneOff size={18} aria-hidden="true" />
-            {ending.isPending ? 'Finalizando…' : 'Finalizar llamada'}
-          </button>
-        ) : (
-          <Link className="return-training" to={assessmentId ? '/candidate' : '/app/training'}>
-            <ArrowLeft size={17} aria-hidden="true" />{' '}
-            {assessmentId ? 'Mis pruebas' : 'Entrenamiento'}
-          </Link>
-        )}
-      </header>
-      <section className="call-transcript" aria-label="Transcript de la llamada" aria-live="polite">
-        {simulation.provider_mode === 'fake' ? (
-          <p className="call-provider-note">Modo de prueba · Respuestas simuladas</p>
-        ) : null}
-        {simulation.turns.length ? (
-          simulation.turns.map((turn) => (
-            <TranscriptTurn
-              turn={turn}
-              prospectName={simulation.public_brief.prospect_name}
-              key={turn.id}
-            />
-          ))
-        ) : (
-          <div className="call-empty-state">
-            <span aria-hidden="true">{initials(simulation.public_brief.prospect_name)}</span>
-            <h1>La llamada está conectada.</h1>
-            <p>
-              Haz tu apertura cuando estés preparado. El prospecto responderá a tu primer turno.
-            </p>
-          </div>
-        )}
-        <div ref={transcriptEnd} />
-      </section>
+        </>
+      )}
       {simulation.coach_intervention ? (
         <CoachPanel
           intervention={simulation.coach_intervention}
@@ -264,15 +343,17 @@ export function SimulationPage() {
             <label htmlFor="call-message">Tu respuesta</label>
             <span>Los turnos confirmados quedan guardados automáticamente.</span>
           </div>
-          <button
-            className="voice-toggle"
-            type="button"
-            aria-pressed={voiceEnabled}
-            onClick={() => setVoiceEnabled((value) => !value)}
-          >
-            <Mic size={17} aria-hidden="true" />{' '}
-            {voiceEnabled ? 'Continuar por texto' : 'Activar voz'}
-          </button>
+          {assessmentId && (
+            <button
+              className="voice-toggle"
+              type="button"
+              aria-pressed={voiceEnabled}
+              onClick={() => setVoiceEnabled((value) => !value)}
+            >
+              <Mic size={17} aria-hidden="true" />{' '}
+              {voiceEnabled ? 'Continuar por texto' : 'Activar voz'}
+            </button>
+          )}
           {voiceEnabled ? (
             <Suspense fallback={<p role="status">Abriendo controles de voz…</p>}>
               <VoicePanel
@@ -366,7 +447,7 @@ function TranscriptTurn({ turn, prospectName }: { turn: SimulationTurn; prospect
   return (
     <article className={`transcript-turn is-${turn.speaker.toLowerCase()}`}>
       <span className="turn-avatar" aria-hidden="true">
-        {prospect ? initials(prospectName) : 'T'}
+        {prospect ? trainingInitials(prospectName) : 'T'}
       </span>
       <header>
         <strong>{label}</strong>
@@ -429,17 +510,6 @@ function CallTimer({
     >
       {String(minutes).padStart(2, '0')}:{String(seconds % 60).padStart(2, '0')}
     </time>
-  );
-}
-
-function initials(name: string): string {
-  return (
-    name
-      .trim()
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((part) => part[0]?.toUpperCase())
-      .join('') || 'P'
   );
 }
 

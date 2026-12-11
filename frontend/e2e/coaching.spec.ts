@@ -19,6 +19,7 @@ async function startPractice(page: Page, person: { email: string; password: stri
     .fill(`coach-${randomBytes(8).toString('hex')}`);
   await page.getByRole('button', { name: 'Crear organización', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Coach E2E', exact: true })).toBeVisible();
+  await page.locator('.management-navigation summary:visible').click();
   await page.getByRole('link', { name: 'Escenarios', exact: true }).click();
   await page.getByRole('button', { name: 'Nuevo escenario' }).click();
   await page.getByLabel('Título', { exact: true }).fill('Práctica con coach');
@@ -29,12 +30,13 @@ async function startPractice(page: Page, person: { email: string; password: stri
   await expect(
     page.getByRole('status').filter({ hasText: 'Versión 1 publicada y sellada.' }),
   ).toBeVisible();
-  await page.getByRole('link', { name: /Entrena/ }).click();
-  await page.getByRole('link', { name: 'Preparar llamada' }).click();
-  await page.getByLabel('¿Cuál es tu hipótesis de dolor?').fill('Hipótesis que debo contrastar.');
+  await page.getByRole('link', { name: 'Entrenar', exact: true }).click();
+  await page.getByRole('link', { name: /^Preparar llamada:/ }).click();
+  await page.getByLabel('Tu hipótesis').fill('Hipótesis que debo contrastar.');
+  await page.getByText('Detalles de la práctica', { exact: true }).click();
   await expect(page.getByLabel('Coach durante la llamada')).not.toBeChecked();
   await page.getByLabel('Coach durante la llamada').check();
-  await page.getByRole('button', { name: 'Iniciar llamada' }).click();
+  await page.getByRole('button', { name: 'Practicar por texto' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Conectado' })).toBeVisible();
 }
 
@@ -106,7 +108,7 @@ test('coach pauses, persists and rewinds into an editable new attempt', async ({
       });
     }
     await page.goBack();
-    await expect(page.getByRole('heading', { name: 'Antes de llamar' })).toBeVisible();
+    await expect(page.getByLabel('Tu hipótesis')).toBeVisible();
     await page.goForward();
     await expect(page.getByRole('heading', { name: 'Un momento para pensar' })).toBeVisible();
     const response = page.waitForResponse(
@@ -134,7 +136,7 @@ test('coach pauses, persists and rewinds into an editable new attempt', async ({
         ),
       });
     }
-    await page.getByRole('button', { name: 'Finalizar llamada' }).click();
+    await page.getByRole('button', { name: 'Colgar' }).click();
     await expect(page.getByText('Práctica finalizada', { exact: true })).toBeVisible();
     await page.getByRole('link', { name: 'Ver informe' }).click();
     await expect(page.getByText('Puntuación global', { exact: true })).toBeVisible({
@@ -211,8 +213,8 @@ test('a natural unverified assertion receives safe coaching without internal tag
       await page.getByRole('button', { name: 'Enviar', exact: true }).click();
       await expect(page.locator('.transcript-turn.is-prospect')).toHaveCount(turn + 1);
     }
-    if (await page.getByRole('button', { name: 'Finalizar llamada' }).count()) {
-      await page.getByRole('button', { name: 'Finalizar llamada' }).click();
+    if (await page.getByRole('button', { name: 'Colgar' }).count()) {
+      await page.getByRole('button', { name: 'Colgar' }).click();
     }
     await expect(page.getByRole('link', { name: 'Ver informe' })).toBeVisible();
     await page.getByRole('link', { name: 'Ver informe' }).click();

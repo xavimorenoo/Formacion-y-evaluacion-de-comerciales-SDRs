@@ -1,0 +1,311 @@
+.practice-call-screen {
+  --room-ink: #16241f;
+  --room-green: #103c32;
+  --room-border: #dedcd2;
+  --room-paper: #f6f4ed;
+  --room-selected: #dce9d5;
+  font-family: 'Instrument Sans', Inter, system-ui, sans-serif;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  background: var(--room-paper);
+  color: var(--room-ink);
+}
+
+.practice-call-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-inline: clamp(16px, 2.2vw, 35px);
+  padding-block: 14px;
+  border-bottom: 1px solid var(--room-green);
+}
+
+.practice-call-bar .brand {
+  color: var(--room-green);
+}
+
+.practice-call-bar > a:last-child,
+.practice-call-mode {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--room-green);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--room-green);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.practice-call-mode:hover:not(:disabled),
+.practice-call-bar > a:last-child:hover {
+  background: var(--room-selected);
+  color: var(--room-green);
+}
+
+.practice-call-content {
+  display: grid;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding: 20px clamp(15px, 2.2vw, 35px);
+}
+
+.practice-call-content h1 {
+  margin: 0 0 20px;
+  font-size: clamp(28px, 3.45vw, 53px);
+}
+
+.practice-call-panels {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1.53fr) minmax(0, 1fr);
+  gap: 17px;
+}
+
+.practice-call-room,
+.practice-conversation {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  border: 1px solid var(--room-border);
+  border-radius: 17px;
+  background: #fff;
+}
+
+.practice-call-room {
+  padding: 20px clamp(16px, 2.45vw, 40px);
+  background: #faf9f5;
+}
+
+.practice-call-timer {
+  align-self: flex-end;
+}
+
+.practice-call-timer .call-timer {
+  color: var(--room-green);
+  font-size: clamp(23px, 3vw, 43px);
+}
+
+.practice-call-person {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding-block: 8px 18px;
+  text-align: center;
+}
+
+.practice-call-avatar {
+  display: grid;
+  width: min(16vw, 156px, 17svh);
+  min-width: 56px;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--room-green);
+  color: #fff;
+  font-size: clamp(24px, 5vw, 72px);
+  font-weight: 750;
+}
+
+.practice-call-person h2 {
+  margin: 0;
+  font-size: clamp(27px, 3.4vw, 52px);
+  overflow-wrap: anywhere;
+}
+
+.practice-call-person p {
+  margin: 0;
+  font-size: clamp(15px, 1.9vw, 24px);
+}
+
+.practice-call-person .live-connection,
+.practice-call-state {
+  padding: 5px 13px;
+  border-radius: 999px;
+  background: var(--room-selected);
+  color: var(--room-green);
+  font-weight: 700;
+}
+
+.practice-call-person small {
+  color: #59645d;
+}
+
+.practice-call-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px clamp(10px, 1.6vw, 25px);
+  padding-top: 15px;
+  border-top: 1px solid var(--room-border);
+}
+
+.practice-call-controls > * {
+  min-width: 0;
+}
+
+.practice-call-controls .end-call-button {
+  min-width: 108px;
+  border-color: #9c3d20;
+  border-radius: 12px;
+  background: #9c3d20;
+  color: #fff;
+}
+
+.practice-call-controls .end-call-button:hover:not(:disabled) {
+  border-color: #7d2c12;
+  background: #7d2c12;
+  color: #fff;
+}
+
+.practice-conversation-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-inline: clamp(15px, 2vw, 32px);
+  padding-block: 15px;
+  border-bottom: 1px solid var(--room-border);
+}
+
+.practice-conversation-header h2 {
+  margin: 0;
+  font-size: clamp(20px, 2.6vw, 38px);
+}
+
+.practice-call-objective {
+  position: relative;
+  flex-shrink: 0;
+  color: var(--room-green);
+}
+
+.practice-call-objective summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.practice-call-objective p {
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  width: min(240px, 62vw);
+  padding: 12px;
+  border: 1px solid var(--room-border);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.practice-conversation-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.practice-conversation .call-transcript {
+  overflow: visible;
+  padding: 16px clamp(15px, 2vw, 32px);
+}
+
+.practice-conversation .transcript-turn {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 12px;
+  padding-block: 13px;
+  border: 0;
+}
+
+.practice-conversation .transcript-turn header {
+  grid-column: 2;
+}
+
+.practice-conversation .transcript-turn p {
+  grid-column: 2;
+  overflow-wrap: anywhere;
+}
+
+.practice-conversation .transcript-turn.is-prospect p {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #e8f0e2;
+}
+
+.practice-conversation .turn-avatar {
+  width: 35px;
+  height: 35px;
+}
+
+.practice-conversation-toggle {
+  display: none;
+}
+
+.practice-call-screen .call-composer {
+  background: #fff;
+}
+
+.practice-call-screen:has(> .call-composer.is-voice) {
+  height: auto;
+  min-height: 100svh;
+  overflow: visible;
+}
+
+.practice-call-screen:has(> .call-composer.is-voice) .practice-conversation-body {
+  max-height: 44svh;
+}
+
+@media (max-width: 760px), (max-height: 630px) {
+  .practice-call-screen {
+    display: block;
+    height: auto;
+    min-height: 100svh;
+    overflow: visible;
+  }
+
+  .practice-call-panels {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .practice-call-person {
+    padding-block: 0 15px;
+  }
+
+  .practice-call-controls {
+    position: sticky;
+    z-index: 2;
+    bottom: env(safe-area-inset-bottom);
+    padding-bottom: 8px;
+    background: #faf9f5;
+  }
+
+  .practice-conversation-header h2,
+  .practice-conversation:not(.is-expanded) .practice-conversation-body {
+    display: none;
+  }
+
+  .practice-conversation-toggle {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--room-green);
+    font-weight: 750;
+  }
+
+  .practice-conversation-toggle:hover:not(:disabled) {
+    background: transparent;
+    color: var(--room-green);
+    text-decoration: underline;
+  }
+
+  .practice-conversation-body {
+    max-height: 44svh;
+  }
+}
